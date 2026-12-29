@@ -26,7 +26,7 @@ Dann `http://127.0.0.1:8000` im Browser öffnen. Für Service Worker und PWA-Fun
 
 ## Daten speichern
 
-Module und Workouts werden im Browser unter `osa-app` in `localStorage` gespeichert. Theme und Lautstärke liegen unter `osa-settings`. Über **Menü → Download JSON** kann ein Backup erstellt und später über **Upload JSON** importiert werden.
+Module und Workouts werden im Browser unter `osa-app` in `localStorage` gespeichert. Theme und Lautstärke liegen unter `osa-settings`; ältere Einstellungen in `osa-app` werden beim ersten Laden übernommen. **Menü → Download JSON** exportiert Module, Workouts, Theme und Lautstärke. **Upload JSON** prüft Struktur und IDs vor dem Import und übernimmt Daten nur nach erfolgreicher Prüfung. Timer-Zeiten sind auf maximal 86400 Sekunden und Satzzahlen auf maximal 1000 begrenzt.
 
 ## GitHub Pages
 
