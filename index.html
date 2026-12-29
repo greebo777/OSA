@@ -260,14 +260,29 @@ function setVol(v) { Object.values(SND).forEach(s => s.volume = v); }
 
 // ── STORAGE ─────────────────────────────────────────────────────
 const SK = 'osa-app';
+const SETTINGS_KEY = 'osa-settings';
 let S = null;
 function loadS() {
   try { S = JSON.parse(localStorage.getItem(SK)) || {}; } catch { S = {}; }
-  S.modules  = S.modules  || [];
-  S.workouts = S.workouts || [];
+  S.modules = Array.isArray(S.modules) ? S.modules : [];
+  S.workouts = Array.isArray(S.workouts) ? S.workouts : [];
   return S;
 }
 function saveS() { localStorage.setItem(SK, JSON.stringify(S)); }
+function loadSettings() {
+  try {
+    const value = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {};
+    const volume = Number(value.volume);
+    return {
+      theme: value.theme === 'dark' ? 'dark' : 'light',
+      volume: value.volume !== undefined && Number.isFinite(volume)
+        ? Math.min(1, Math.max(0, volume))
+        : 0.5
+    };
+  } catch { return { theme: 'light', volume: 0.5 }; }
+}
+const settings = loadSettings();
+function saveSettings() { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); }
 function uid() {
   return typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
@@ -285,7 +300,11 @@ function toast(msg, ms = 2500) {
 // ── ACTIVE TIMER ────────────────────────────────────────────────
 let activeTimer = null;
 function stopActiveTimer() {
-  if (activeTimer?.interval) clearInterval(activeTimer.interval);
+  if (activeTimer?.cleanup) activeTimer.cleanup();
+  else {
+    if (activeTimer?.interval) clearInterval(activeTimer.interval);
+    if (activeTimer?.timeout) clearTimeout(activeTimer.timeout);
+  }
   activeTimer = null;
 }
 
@@ -324,15 +343,25 @@ document.getElementById('m-workouts').addEventListener('click',   () => drawerGo
 document.getElementById('m-download').addEventListener('click',   () => { closeDrawer(); dlJSON(); });
 document.getElementById('m-upload').addEventListener('click',     () => { closeDrawer(); document.getElementById('file-input').click(); });
 
-// Theme
+// Theme und Lautstärke werden persistent gespeichert
 const themeToggle = document.getElementById('theme-toggle');
-themeToggle.addEventListener('change', () =>
-  document.body.setAttribute('data-theme', themeToggle.checked ? 'dark' : 'light'));
+themeToggle.checked = settings.theme === 'dark';
+document.body.setAttribute('data-theme', settings.theme);
+themeToggle.addEventListener('change', () => {
+  settings.theme = themeToggle.checked ? 'dark' : 'light';
+  document.body.setAttribute('data-theme', settings.theme);
+  saveSettings();
+});
 
 // Volume
 const volSlider = document.getElementById('vol-slider');
-setVol(volSlider.value);
-volSlider.addEventListener('input', () => setVol(volSlider.value));
+volSlider.value = settings.volume;
+setVol(settings.volume);
+volSlider.addEventListener('input', () => {
+  settings.volume = Number(volSlider.value);
+  setVol(settings.volume);
+  saveSettings();
+});
 
 // Upload
 document.getElementById('file-input').addEventListener('change', e => {
@@ -352,8 +381,14 @@ document.getElementById('file-input').addEventListener('change', e => {
 function dlJSON() {
   const b = new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(b); a.download = 'osa-backup.json'; a.click();
-  URL.revokeObjectURL(a.href); toast('Download gestartet');
+  const url = URL.createObjectURL(b);
+  a.href = url;
+  a.download = 'osa-backup.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+  toast('Download gestartet');
 }
 
 // ── ESCAPE ──────────────────────────────────────────────────────
@@ -528,43 +563,84 @@ function viewWorkoutCreate() {
   if (!S.modules.length) return `<button class="btn-back" id="back">&#8592; Zurück</button>
     <div class="empty-state"><div class="empty-icon">&#128203;</div>
     <p>Keine Module vorhanden.<br>Erstelle zuerst Module.</p></div>`;
-  const opts = S.modules.map(m =>
-    `<option value="${m.id}">${esc(m.name)} (${m.type==='timer'?'Timer':'Übung'})</option>`).join('');
-  let slots = '';
-  for (let i = 1; i <= 4; i++) {
-    slots += `<div class="slot-card"><div class="slot-header">Übung ${i}</div>
-      <div class="form-group"><label class="form-label">Modul</label>
-        <select class="form-select" id="s-mod-${i}">
-          <option value="">-- Modul wählen --</option>${opts}
-        </select></div>
-      <div class="form-group"><label class="form-label">Intensität (z.B. 3&times;60s)</label>
-        <input class="form-input" id="s-int-${i}" type="text" placeholder="3&times;60s"></div>
-    </div>`;
-  }
   return `<button class="btn-back" id="back">&#8592; Zurück</button>
     <div class="form-group"><label class="form-label">Workout-Name</label>
       <input class="form-input" id="w-name" type="text" placeholder="z.B. Leg Day A"></div>
-    ${slots}
-    <button class="btn-primary" id="save-w">Workout speichern</button>`;
+    <div id="workout-slots"></div>
+    <button class="btn-secondary" id="add-slot" type="button">+ Übung hinzufügen</button>
+    <button class="btn-primary" id="save-w" type="button">Workout speichern</button>`;
 }
 function bindWorkoutCreate() {
   document.getElementById('back')?.addEventListener('click', () => go('home'));
-  document.getElementById('save-w')?.addEventListener('click', () => {
+  const slotsEl = document.getElementById('workout-slots');
+  if (!slotsEl) return;
+
+  let draft = [{ moduleId: '', intensity: '', sets: 3 }];
+
+  function renderSlots() {
+    slotsEl.innerHTML = draft.map((slot, i) => {
+      const opts = S.modules.map(m =>
+        `<option value="${esc(m.id)}" ${slot.moduleId === m.id ? 'selected' : ''}>${esc(m.name)} (${m.type==='timer'?'Timer':'Übung'})</option>`
+      ).join('');
+      return `<div class="slot-card">
+        <div class="card-header">
+          <div class="slot-header">Übung ${i + 1}</div>
+          <button class="btn-sm btn-del" type="button" data-remove="${i}">Entfernen</button>
+        </div>
+        <div class="form-group"><label class="form-label">Modul</label>
+          <select class="form-select" data-slot="${i}" data-field="moduleId">
+            <option value="">-- Modul wählen --</option>${opts}
+          </select></div>
+        <div class="form-group"><label class="form-label">Intensität (optional, z.B. 3&times;60s)</label>
+          <input class="form-input" type="text" data-slot="${i}" data-field="intensity" value="${esc(slot.intensity)}" placeholder="3&times;60s"></div>
+        <div class="form-group"><label class="form-label">Sätze</label>
+          <input class="form-input" type="number" min="1" max="50" data-slot="${i}" data-field="sets" value="${slot.sets}"></div>
+      </div>`;
+    }).join('');
+  }
+
+  function updateSlot(event) {
+    const { slot, field } = event.target.dataset;
+    const index = Number(slot);
+    if (!field || !Number.isInteger(index) || !draft[index]) return;
+    if (field === 'sets') {
+      const value = parseInt(event.target.value, 10);
+      draft[index].sets = Math.min(50, Math.max(1, Number.isFinite(value) ? value : 1));
+    } else {
+      draft[index][field] = event.target.value;
+    }
+  }
+
+  slotsEl.addEventListener('input', updateSlot);
+  slotsEl.addEventListener('change', updateSlot);
+  slotsEl.addEventListener('click', event => {
+    const button = event.target.closest('[data-remove]');
+    if (!button) return;
+    draft.splice(Number(button.dataset.remove), 1);
+    renderSlots();
+  });
+  document.getElementById('add-slot').addEventListener('click', () => {
+    draft.push({ moduleId: '', intensity: '', sets: 3 });
+    renderSlots();
+  });
+  document.getElementById('save-w').addEventListener('click', () => {
     const name = document.getElementById('w-name')?.value.trim();
     if (!name) { toast('Bitte Name eingeben'); return; }
+    if (!draft.length) { toast('Bitte mindestens eine Übung hinzufügen'); return; }
     const exercises = [];
-    for (let i = 1; i <= 4; i++) {
-      const moduleId = document.getElementById(`s-mod-${i}`)?.value;
-      if (!moduleId) { toast(`Bitte Übung ${i} wählen`); return; }
+    for (let i = 0; i < draft.length; i++) {
+      const slot = draft[i];
+      if (!slot.moduleId) { toast(`Bitte Übung ${i + 1} wählen`); return; }
       exercises.push({
-        moduleId,
-        intensity: document.getElementById(`s-int-${i}`)?.value.trim() || '',
-        sets: [{ index:1, done:false }, { index:2, done:false }, { index:3, done:false }]
+        moduleId: slot.moduleId,
+        intensity: slot.intensity.trim(),
+        sets: Array.from({ length: slot.sets }, (_, j) => ({ index: j + 1, done: false }))
       });
     }
     S.workouts.push({ id: uid(), name, exercises });
     saveS(); go('workoutList'); toast('Workout gespeichert');
   });
+  renderSlots();
 }
 
 // ── VIEW: WORKOUT LIST ───────────────────────────────────────────
@@ -665,7 +741,8 @@ function bindWorkoutRun({ workout: w }) {
     if (sw) { sw.exercises[ei].sets[si].done = cb.checked; saveS(); }
     const total = w.exercises.reduce((s,e)=>s+e.sets.length,0);
     const done  = w.exercises.reduce((s,e)=>s+e.sets.filter(x=>x.done).length,0);
-    document.getElementById('run-bar').style.width = Math.round(done/total*100)+'%';
+    const pct = total ? Math.round(done / total * 100) : 0;
+    document.getElementById('run-bar').style.width = pct + '%';
     document.getElementById('run-count').textContent = `${done}/${total}`;
   }));
   document.querySelectorAll('.btn-timer').forEach(b => b.addEventListener('click', () => {
@@ -710,11 +787,6 @@ function viewTimerRun({ mod }) {
 }
 
 function bindTimerRun({ mod, returnTo }) {
-  document.getElementById('back').addEventListener('click', () => {
-    stopActiveTimer();
-    returnTo ? go(returnTo.view, returnTo.params) : go('home');
-  });
-
   const reps = buildReps(mod);
   const canvas = document.getElementById('tc');
   const ctx    = canvas.getContext('2d');
@@ -797,60 +869,185 @@ function bindTimerRun({ mod, returnTo }) {
     });
   }
 
-  const ts = { running:false, paused:false, idx:0, rem:0, interval:null };
+  const ts = {
+    running: false,
+    paused: false,
+    idx: 0,
+    rem: 0,
+    endsAt: 0,
+    interval: null,
+    wakeLock: null,
+    disposed: false,
+    cleanup: null
+  };
   activeTimer = ts;
-  let wl = null;
-  async function reqWL() { try { if('wakeLock' in navigator) wl=await navigator.wakeLock.request('screen'); }catch{} }
-  function relWL() { if(wl) wl.release().then(()=>wl=null); }
 
-  function runPhase() {
+  function clearTimerInterval() {
+    if (ts.interval !== null) {
+      clearInterval(ts.interval);
+      ts.interval = null;
+    }
+  }
+
+  async function reqWL() {
+    if (ts.disposed || !ts.running || ts.paused || !('wakeLock' in navigator)) return;
+    try {
+      const wl = await navigator.wakeLock.request('screen');
+      if (ts.disposed || !ts.running || ts.paused) {
+        wl.release().catch(() => {});
+        return;
+      }
+      ts.wakeLock = wl;
+    } catch {}
+  }
+
+  function relWL() {
+    const wl = ts.wakeLock;
+    ts.wakeLock = null;
+    if (wl) wl.release().catch(() => {});
+  }
+
+  function playSound(sound) {
+    try {
+      sound.currentTime = 0;
+      const result = sound.play();
+      if (result && typeof result.catch === 'function') result.catch(() => {});
+    } catch {}
+  }
+
+  function signalNeeded(r) {
+    return (r > 20 && r % 10 === 0) ||
+      (r <= 20 && r > 5 && r % 5 === 0) ||
+      r === 8 || r === 6 ||
+      (r <= 5 && r > 0);
+  }
+
+  function ensureInterval() {
+    if (ts.interval === null && ts.running && !ts.paused && !ts.disposed) {
+      ts.interval = setInterval(tick, 250);
+    }
+  }
+
+  function renderCurrentPhase() {
+    if (ts.idx >= reps.length) return;
+    const ph = reps[ts.idx];
+    setDT(ts.rem);
+    updatePhaseUI(ts.idx);
+    drawCircle(ph.Time, ts.rem, ph.Exercises);
+  }
+
+  function finishTimer() {
+    clearTimerInterval();
+    ts.running = false;
+    ts.paused = false;
+    ts.idx = reps.length;
+    ts.rem = 0;
+    ts.endsAt = 0;
+    relWL();
+    setDT(0);
+    drawInactive();
+    updatePhaseUI(reps.length);
+    playSound(SND.end);
+  }
+
+  function startPhase(startAt = Date.now()) {
     if (ts.idx >= reps.length) {
-      SND.end.play(); relWL(); ts.running = false; drawInactive(); return;
+      finishTimer();
+      return;
     }
     const ph = reps[ts.idx];
     ts.rem = ph.Time;
-    setDT(ts.rem); updatePhaseUI(ts.idx);
-    drawCircle(ph.Time, ts.rem, ph.Exercises);
-    SND.start.play();
-    ts.interval = setInterval(() => {
-      if (ts.paused) return;
-      ts.rem--;
+    ts.endsAt = startAt + ph.Time * 1000;
+    renderCurrentPhase();
+    playSound(SND.start);
+    ensureInterval();
+  }
+
+  function tick() {
+    if (!ts.running || ts.paused || ts.disposed) return;
+
+    // Auch nach einer unterbrochenen Hintergrundaktualisierung werden
+    // mehrere vergangenen Phasen korrekt nacheinander abgeschlossen.
+    while (ts.running && !ts.paused && Date.now() >= ts.endsAt) {
+      const phaseEnd = ts.endsAt;
+      ts.idx += 1;
+      if (ts.idx >= reps.length) {
+        finishTimer();
+        return;
+      }
+      playSound(SND.end);
+      startPhase(phaseEnd);
+    }
+
+    const ph = reps[ts.idx];
+    const previous = ts.rem;
+    const remaining = Math.max(0, Math.ceil((ts.endsAt - Date.now()) / 1000));
+    if (remaining !== previous) {
+      ts.rem = remaining;
       setDT(ts.rem);
       drawCircle(ph.Time, ts.rem, ph.Exercises);
-      const r = ts.rem;
-      if (r > 20 && r%10===0)        SND.signal.play();
-      else if (r<=20&&r>5&&r%5===0)  SND.signal.play();
-      else if (r===8||r===6)          SND.signal.play();
-      else if (r<=5&&r>0)             SND.signal.play();
-      if (r <= 0) {
-        clearInterval(ts.interval); SND.end.play();
-        ts.idx++; setTimeout(runPhase, 1000);
-      }
-    }, 1000);
+      if (remaining < previous && signalNeeded(remaining)) playSound(SND.signal);
+    }
   }
 
   function resetState() {
-    clearInterval(ts.interval);
-    ts.running=false; ts.paused=false; ts.idx=0; ts.rem=0;
-    relWL(); setDT(0); drawInactive(); renderPhases();
+    clearTimerInterval();
+    ts.running = false;
+    ts.paused = false;
+    ts.idx = 0;
+    ts.rem = 0;
+    ts.endsAt = 0;
+    relWL();
+    setDT(0);
+    drawInactive();
+    renderPhases();
   }
+
+  const visibilityHandler = () => {
+    if (document.visibilityState === 'visible' && ts.running && !ts.paused) reqWL();
+    if (document.visibilityState === 'hidden') relWL();
+  };
+
+  ts.cleanup = () => {
+    if (ts.disposed) return;
+    ts.disposed = true;
+    clearTimerInterval();
+    relWL();
+    document.removeEventListener('visibilitychange', visibilityHandler);
+    if (activeTimer === ts) activeTimer = null;
+  };
+  document.addEventListener('visibilitychange', visibilityHandler);
+
+  document.getElementById('back').addEventListener('click', () => {
+    returnTo ? go(returnTo.view, returnTo.params) : go('home');
+  });
 
   document.getElementById('t-start').addEventListener('click', () => {
     if (ts.running && !ts.paused) return;
-    if (ts.paused) { ts.paused = false; return; }
-    ts.running = true; ts.paused = false; ts.idx = 0;
-    reqWL(); runPhase();
+    if (ts.running && ts.paused) {
+      ts.paused = false;
+      ts.endsAt = Date.now() + ts.rem * 1000;
+      reqWL();
+      ensureInterval();
+      return;
+    }
+    ts.running = true;
+    ts.paused = false;
+    ts.idx = 0;
+    ts.rem = 0;
+    startPhase();
+    reqWL();
   });
   document.getElementById('t-pause').addEventListener('click', () => {
+    if (!ts.running || ts.paused) return;
+    tick();
     if (!ts.running) return;
-    ts.paused = true; relWL();
+    ts.paused = true;
+    clearTimerInterval();
+    relWL();
   });
-  document.getElementById('t-stop').addEventListener('click',  resetState);
+  document.getElementById('t-stop').addEventListener('click', resetState);
   document.getElementById('t-reset').addEventListener('click', resetState);
-
-  document.addEventListener('visibilitychange', () => {
-    if (wl && document.visibilityState==='visible') reqWL();
-  });
 }
 
 // ── INIT ─────────────────────────────────────────────────────────
