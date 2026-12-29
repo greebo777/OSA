@@ -5,6 +5,7 @@ OSA ist eine installierbare Progressive Web App (PWA) für Sport- und Intervall-
 ## Funktionen
 
 - Eigenständige Übungen wie „Plank“ oder „Sit-ups“ mit optionalem Bild und Beschreibung
+- Eigene Reiter auf der Startseite für **Übungen** und **Module**
 - Module für Timer oder Wiederholungen; beide können mehrere bereits erstellte Übungen enthalten
 - Timer-Module mit Übungszeit, Pausenzeit und Satzzahl; Wiederholungs-Module mit Wiederholungszahl
 - Workouts mit beliebig vielen Modulen und Satzverfolgung

@@ -81,6 +81,12 @@
     /* SHARED COMPONENTS */
     .view-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
     .home-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .home-tabs { display: flex; gap: 8px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
+    .home-tab { flex: 1; min-height: 44px; padding: 10px 12px; border: none;
+      border-bottom: 3px solid transparent; background: none; color: var(--text-muted);
+      font-family: inherit; font-size: .95rem; font-weight: 600; cursor: pointer; }
+    .home-tab:hover { background: var(--surface2); }
+    .home-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
     .exercise-options { display: grid; gap: 8px; max-height: 220px; overflow-y: auto; }
     .exercise-option { display: flex; align-items: center; gap: 8px; color: var(--text); }
     .view-title { font-size: 1.1rem; font-weight: 700; }
@@ -694,61 +700,73 @@ function versionHtml() {
 }
 
 // ── VIEW: HOME ──────────────────────────────────────────────────
-function viewHome() {
+function viewHome({ tab = 'exercises' } = {}) {
+  const activeTab = tab === 'modules' ? 'modules' : 'exercises';
+  const exerciseTab = activeTab === 'exercises';
   const exercises = validExercises(), mods = validModules();
   let h = `<div class="home-view"><div class="view-header">
-    <span class="view-title">Übungen &amp; Module</span>
+    <span class="view-title">${exerciseTab ? 'Übungen' : 'Module'}</span>
     <div class="home-actions">
-      <button class="btn-sm btn-edit" id="add-ex-btn">+ Übung</button>
-      <button class="btn-sm ctrl-start" style="color:#fff" id="add-mod-btn">+ Modul</button>
+      ${exerciseTab
+        ? '<button class="btn-sm btn-edit" id="add-ex-btn">+ Übung</button>'
+        : '<button class="btn-sm ctrl-start" style="color:#fff" id="add-mod-btn">+ Modul</button>'}
     </div>
+  </div>
+  <div class="home-tabs" role="tablist" aria-label="Übungen und Module">
+    <button class="home-tab${exerciseTab ? ' active' : ''}" id="tab-exercises" data-home-tab="exercises" role="tab" aria-selected="${exerciseTab}">Übungen</button>
+    <button class="home-tab${!exerciseTab ? ' active' : ''}" id="tab-modules" data-home-tab="modules" role="tab" aria-selected="${!exerciseTab}">Module</button>
   </div>`;
-  if (!exercises.length && !mods.length) {
-    h += `<div class="empty-state"><div class="empty-icon">&#127939;</div>
-      <p>Noch keine Übungen oder Module.<br>Erstelle zuerst eine Übung.</p></div>`;
-    return h + versionHtml() + '</div>';
-  }
-  if (exercises.length) {
-    h += `<div class="section-label">Übungen</div>`;
-    exercises.forEach(exercise => {
-      const c = exercise.config;
-      h += `<div class="card">
-        <div class="card-header">
-          <span class="card-title">${esc(exercise.name)}</span>
-          <span class="badge badge-ex">Übung</span>
-        </div>
-        ${imageHtml(c.imageBase64)}
-        ${c.description ? `<div class="card-info">${esc(c.description.slice(0,80))}${c.description.length>80?'…':''}</div>` : ''}
-        <div class="card-actions">
-          <button class="btn-sm btn-edit" data-id="${esc(exercise.id)}" data-a="edit-ex">Bearbeiten</button>
-          <button class="btn-sm btn-del" data-id="${esc(exercise.id)}" data-a="del-ex">Löschen</button>
-        </div></div>`;
-    });
-  }
-  if (mods.length) {
-    h += `<div class="section-label">Module</div>`;
-    mods.forEach(mod => {
-      const names = moduleExercises(mod).map(exercise => exercise.name).join(', ') || 'Keine gültigen Übungen';
-      const info = mod.type === 'timer'
-        ? `${mod.config.sets} × ${mod.config.exerciseDuration}s / ${mod.config.pauseDuration}s Pause`
-        : `${esc(mod.config.repetitions)} Wiederholungen`;
-      h += `<div class="card">
-        <div class="card-header">
-          <span class="card-title">${esc(mod.name)}</span>
-          <span class="badge ${mod.type === 'timer' ? 'badge-timer' : 'badge-ex'}">${mod.type === 'timer' ? 'Timer' : 'Wiederholungen'}</span>
-        </div>
-        <div class="card-info">${esc(names)}</div>
-        <div class="card-info">${info}</div>
-        <div class="card-actions">
-          ${mod.type === 'timer' ? `<button class="btn-sm ctrl-start" style="color:#fff" data-id="${esc(mod.id)}" data-a="run">&#9654; Start</button>` : ''}
-          <button class="btn-sm btn-edit" data-id="${esc(mod.id)}" data-a="edit-module">Bearbeiten</button>
-          <button class="btn-sm btn-del" data-id="${esc(mod.id)}" data-a="del-module">Löschen</button>
-        </div></div>`;
-    });
+  if (exerciseTab) {
+    if (!exercises.length) {
+      h += `<div class="empty-state"><div class="empty-icon">&#127939;</div>
+        <p>Noch keine Übungen.<br>Erstelle zuerst eine Übung.</p></div>`;
+    } else {
+      exercises.forEach(exercise => {
+        const c = exercise.config;
+        h += `<div class="card">
+          <div class="card-header">
+            <span class="card-title">${esc(exercise.name)}</span>
+            <span class="badge badge-ex">Übung</span>
+          </div>
+          ${imageHtml(c.imageBase64)}
+          ${c.description ? `<div class="card-info">${esc(c.description.slice(0,80))}${c.description.length>80?'…':''}</div>` : ''}
+          <div class="card-actions">
+            <button class="btn-sm btn-edit" data-id="${esc(exercise.id)}" data-a="edit-ex">Bearbeiten</button>
+            <button class="btn-sm btn-del" data-id="${esc(exercise.id)}" data-a="del-ex">Löschen</button>
+          </div></div>`;
+      });
+    }
+  } else {
+    if (!mods.length) {
+      h += `<div class="empty-state"><div class="empty-icon">&#128203;</div>
+        <p>Noch keine Module.<br>Erstelle zuerst ein Modul.</p></div>`;
+    } else {
+      mods.forEach(mod => {
+        const names = moduleExercises(mod).map(exercise => exercise.name).join(', ') || 'Keine gültigen Übungen';
+        const info = mod.type === 'timer'
+          ? `${mod.config.sets} × ${mod.config.exerciseDuration}s / ${mod.config.pauseDuration}s Pause`
+          : `${esc(mod.config.repetitions)} Wiederholungen`;
+        h += `<div class="card">
+          <div class="card-header">
+            <span class="card-title">${esc(mod.name)}</span>
+            <span class="badge ${mod.type === 'timer' ? 'badge-timer' : 'badge-ex'}">${mod.type === 'timer' ? 'Timer' : 'Wiederholungen'}</span>
+          </div>
+          <div class="card-info">${esc(names)}</div>
+          <div class="card-info">${info}</div>
+          <div class="card-actions">
+            ${mod.type === 'timer' ? `<button class="btn-sm ctrl-start" style="color:#fff" data-id="${esc(mod.id)}" data-a="run">&#9654; Start</button>` : ''}
+            <button class="btn-sm btn-edit" data-id="${esc(mod.id)}" data-a="edit-module">Bearbeiten</button>
+            <button class="btn-sm btn-del" data-id="${esc(mod.id)}" data-a="del-module">Löschen</button>
+          </div></div>`;
+      });
+    }
   }
   return h + versionHtml() + '</div>';
 }
-function bindHome() {
+function bindHome({ tab = 'exercises' } = {}) {
+  document.querySelectorAll('[data-home-tab]').forEach(b => b.addEventListener('click', () => {
+    go('home', { tab: b.dataset.homeTab });
+  }));
   document.getElementById('add-ex-btn')?.addEventListener('click', () => go('exerciseForm', {}));
   document.getElementById('add-mod-btn')?.addEventListener('click', showModuleTypePicker);
   document.querySelectorAll('[data-a]').forEach(b => b.addEventListener('click', () => {
@@ -769,7 +787,7 @@ function bindHome() {
       const snapshot = JSON.stringify(S);
       S.exercises = S.exercises.filter(x => !isRecord(x) || x.id !== id);
       if (!saveS(snapshot)) return;
-      go('home'); toast('Übung gelöscht');
+      go('home', { tab: 'exercises' }); toast('Übung gelöscht');
     } else if (a === 'del-module') {
       if (!confirm('Modul löschen?')) return;
       if (S.workouts.some(workout => Array.isArray(workout.modules) &&
@@ -779,7 +797,7 @@ function bindHome() {
       const snapshot = JSON.stringify(S);
       S.modules = S.modules.filter(x => !isRecord(x) || x.id !== id);
       if (!saveS(snapshot)) return;
-      go('home'); toast('Modul gelöscht');
+      go('home', { tab: 'modules' }); toast('Modul gelöscht');
     }
   }));
 }
@@ -837,7 +855,7 @@ function viewTimerForm({ id, type = 'timer' } = {}) {
   </div>`;
 }
 function bindTimerForm({ id, type = 'timer' } = {}) {
-  document.getElementById('back')?.addEventListener('click', () => go('home'));
+  document.getElementById('back')?.addEventListener('click', () => go('home', { tab: 'modules' }));
   document.getElementById('save-btn')?.addEventListener('click', () => {
     const m = id ? findModule(id) : null;
     if (id && !m) { toast('Modul nicht gefunden.'); return; }
@@ -873,7 +891,7 @@ function bindTimerForm({ id, type = 'timer' } = {}) {
       S.modules.push({ id: uid(), name, type: moduleType, exerciseIds, config });
     }
     if (!saveS(snapshot)) return;
-    go('home');
+    go('home', { tab: 'modules' });
     toast(id ? 'Aktualisiert' : moduleType === 'timer' ? 'Timer-Modul erstellt' : 'Modul für Wiederholungen erstellt');
   });
 }
@@ -901,7 +919,7 @@ function viewExForm({ id } = {}) {
   </div>`;
 }
 function bindExForm({ id } = {}) {
-  document.getElementById('back')?.addEventListener('click', () => go('home'));
+  document.getElementById('back')?.addEventListener('click', () => go('home', { tab: 'exercises' }));
   const exercise = id ? findExercise(id) : null;
   let imgData = exercise?.config?.imageBase64 || '';
   document.getElementById('save-btn')?.addEventListener('click', () => {
@@ -917,7 +935,7 @@ function bindExForm({ id } = {}) {
       S.exercises.push({ id: uid(), name, config: { imageBase64: imgData, description } });
     }
     if (!saveS(snapshot)) return;
-    go('home'); toast(id ? 'Aktualisiert' : 'Übung erstellt');
+    go('home', { tab: 'exercises' }); toast(id ? 'Aktualisiert' : 'Übung erstellt');
   });
   if (!exercise && id) return;
   document.getElementById('pick-img')?.addEventListener('click', () =>
