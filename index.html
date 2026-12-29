@@ -9,6 +9,7 @@
   <meta name="theme-color" content="#4CAF50">
   <style>
     :root, [data-theme="light"] {
+      color-scheme: light;
       --bg: #f4f4f4; --surface: #ffffff; --surface2: #eeeeee;
       --text: #222; --text-muted: #666; --border: #ddd;
       --accent: #4CAF50; --accent-dark: #388E3C;
@@ -19,6 +20,7 @@
       --nav-h: 56px; --drawer-w: 280px;
     }
     [data-theme="dark"] {
+      color-scheme: dark;
       --bg: #1a1a2e; --surface: #16213e; --surface2: #0f3460;
       --text: #e0e0e0; --text-muted: #9e9e9e; --border: #2a2a4a;
       --accent: #4CAF50; --accent-dark: #66BB6A;
@@ -28,7 +30,8 @@
       --shadow: 0 2px 8px rgba(0,0,0,0.40);
     }
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body { height: 100%; font-family: 'Segoe UI', system-ui, sans-serif;
+    html { height: 100%; background: var(--bg); color: var(--text); }
+    body { min-height: 100%; font-family: 'Segoe UI', system-ui, sans-serif;
       background: var(--bg); color: var(--text); transition: background .3s, color .3s; }
 
     /* NAV */
@@ -77,6 +80,9 @@
 
     /* SHARED COMPONENTS */
     .view-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+    .home-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .exercise-options { display: grid; gap: 8px; max-height: 220px; overflow-y: auto; }
+    .exercise-option { display: flex; align-items: center; gap: 8px; color: var(--text); }
     .view-title { font-size: 1.1rem; font-weight: 700; }
     .section-label { font-size: .75rem; font-weight: 700; color: var(--text-muted);
       text-transform: uppercase; letter-spacing: .8px; margin: 16px 0 8px; }
@@ -238,7 +244,7 @@
   <button class="drawer-item" id="m-download">&#128229;&nbsp; Download JSON</button>
   <button class="drawer-item" id="m-add-workout">&#43;&nbsp; Workout erstellen</button>
   <button class="drawer-item" id="m-workouts">&#128203;&nbsp; Workouts</button>
-  <button class="drawer-item" id="m-home">&#127968;&nbsp; Module</button>
+  <button class="drawer-item" id="m-home">&#127968;&nbsp; Übungen &amp; Module</button>
   <div class="drawer-setting">
     <div class="drawer-setting-label">
       <span>Dunkelmodus</span>
@@ -270,6 +276,7 @@ const SK = 'osa-app';
 const SETTINGS_KEY = 'osa-settings';
 const MAX_SETS = 1000;
 const MAX_DURATION = 86400;
+const SCHEMA_VERSION = 2;
 let S = null;
 
 function isRecord(value) {
@@ -290,7 +297,33 @@ function isValidTimerConfig(config) {
     isIntegerInRange(config.pauseDuration, 0, MAX_DURATION) &&
     isIntegerInRange(config.sets, 1, MAX_SETS);
 }
+function isValidExercise(exercise) {
+  return isRecord(exercise) && isValidId(exercise.id) && typeof exercise.name === 'string' &&
+    isRecord(exercise.config) &&
+    (exercise.config.imageBase64 === undefined || typeof exercise.config.imageBase64 === 'string') &&
+    (exercise.config.description === undefined || typeof exercise.config.description === 'string');
+}
+function isValidSet(set) {
+  return isRecord(set) && Number.isInteger(set.index) && set.index > 0 &&
+    (set.done === undefined || typeof set.done === 'boolean');
+}
+function isValidWorkoutEntry(entry) {
+  return isRecord(entry) && isValidId(entry.moduleId) &&
+    (entry.intensity === undefined || typeof entry.intensity === 'string') &&
+    Array.isArray(entry.sets) && entry.sets.every(isValidSet);
+}
 function isValidModule(module) {
+  if (!isRecord(module) || !isValidId(module.id) || typeof module.name !== 'string' ||
+      !['timer', 'reps'].includes(module.type) || !Array.isArray(module.exerciseIds) ||
+      !module.exerciseIds.every(isValidId)) return false;
+  if (module.type === 'timer') return isValidTimerConfig(module.config);
+  return isRecord(module.config) && isIntegerInRange(module.config.repetitions, 1, MAX_SETS);
+}
+function isValidWorkout(workout) {
+  return isRecord(workout) && isValidId(workout.id) && typeof workout.name === 'string' &&
+    Array.isArray(workout.modules) && workout.modules.every(isValidWorkoutEntry);
+}
+function isValidLegacyModule(module) {
   if (!isRecord(module) || !isValidId(module.id) || typeof module.name !== 'string') return false;
   if (module.type === 'timer') return isValidTimerConfig(module.config);
   if (module.type === 'exercise') {
@@ -300,34 +333,103 @@ function isValidModule(module) {
   }
   return false;
 }
-function isValidWorkout(workout) {
-  if (!isRecord(workout) || !isValidId(workout.id) ||
-      typeof workout.name !== 'string' || !Array.isArray(workout.exercises)) return false;
-  return workout.exercises.every(exercise =>
-    isRecord(exercise) && isValidId(exercise.moduleId) &&
-    (exercise.intensity === undefined || typeof exercise.intensity === 'string') &&
-    Array.isArray(exercise.sets) &&
-    exercise.sets.every(set =>
-      isRecord(set) && Number.isInteger(set.index) && set.index > 0 &&
-      (set.done === undefined || typeof set.done === 'boolean')
-    )
-  );
+function isValidLegacyWorkout(workout) {
+  return isRecord(workout) && isValidId(workout.id) && typeof workout.name === 'string' &&
+    Array.isArray(workout.exercises) && workout.exercises.every(entry =>
+      isRecord(entry) && isValidId(entry.moduleId) &&
+      (entry.intensity === undefined || typeof entry.intensity === 'string') &&
+      Array.isArray(entry.sets) && entry.sets.every(isValidSet)
+    );
 }
+function validExercises() { return S.exercises.filter(isValidExercise); }
 function validModules() { return S.modules.filter(isValidModule); }
 function validWorkouts() { return S.workouts.filter(isValidWorkout); }
+function findExercise(id) {
+  return S.exercises.find(exercise => isValidExercise(exercise) && exercise.id === id);
+}
 function findModule(id) {
   return S.modules.find(module => isValidModule(module) && module.id === id);
 }
 function findWorkout(id) {
   return S.workouts.find(workout => isValidWorkout(workout) && workout.id === id);
 }
+function moduleExercises(mod) {
+  return Array.isArray(mod?.exerciseIds)
+    ? mod.exerciseIds.map(findExercise).filter(Boolean)
+    : [];
+}
+function uniqueMigrationId(base, used) {
+  let id = base, suffix = 1;
+  while (used.has(id)) id = `${base}-${suffix++}`;
+  used.add(id);
+  return id;
+}
+function migrateState(input) {
+  const source = isRecord(input) ? input : {};
+  const looksNew = Array.isArray(source.exercises) && Array.isArray(source.modules) &&
+    source.modules.every(module => isRecord(module) && Array.isArray(module.exerciseIds));
+  if (looksNew) {
+    return {
+      ...source,
+      schemaVersion: SCHEMA_VERSION,
+      exercises: source.exercises.filter(isValidExercise),
+      modules: source.modules.filter(isValidModule),
+      workouts: Array.isArray(source.workouts) ? source.workouts.filter(isValidWorkout) : []
+    };
+  }
+
+  const exercises = [], modules = [], idMap = new Map();
+  const usedExerciseIds = new Set(), usedModuleIds = new Set();
+  const legacyModules = Array.isArray(source.modules) ? source.modules.filter(isValidLegacyModule) : [];
+  for (const old of legacyModules) {
+    if (idMap.has(old.id)) continue;
+    if (old.type === 'exercise') {
+      const exerciseId = uniqueMigrationId(old.id, usedExerciseIds);
+      const moduleId = uniqueMigrationId(`module-${old.id}`, usedModuleIds);
+      exercises.push({
+        id: exerciseId,
+        name: old.name,
+        config: { imageBase64: old.config.imageBase64 || '', description: old.config.description || '' }
+      });
+      modules.push({
+        id: moduleId, name: old.name, type: 'reps', exerciseIds: [exerciseId],
+        config: { repetitions: 1 }
+      });
+      idMap.set(old.id, moduleId);
+    } else {
+      const moduleId = uniqueMigrationId(old.id, usedModuleIds);
+      const exerciseId = uniqueMigrationId(`exercise-${old.id}`, usedExerciseIds);
+      exercises.push({ id: exerciseId, name: old.name, config: { imageBase64: '', description: '' } });
+      modules.push({
+        id: moduleId, name: old.name, type: 'timer', exerciseIds: [exerciseId],
+        config: { ...old.config }
+      });
+      idMap.set(old.id, moduleId);
+    }
+  }
+
+  const legacyWorkouts = Array.isArray(source.workouts) ? source.workouts.filter(isValidLegacyWorkout) : [];
+  const workouts = legacyWorkouts.map(workout => {
+    const converted = {
+      ...workout,
+      modules: workout.exercises.map(entry => ({
+        moduleId: idMap.get(entry.moduleId) || entry.moduleId,
+        intensity: entry.intensity,
+        sets: entry.sets.map(set => ({ index: set.index, done: Boolean(set.done) }))
+      }))
+    };
+    delete converted.exercises;
+    return converted;
+  });
+  return { ...source, schemaVersion: SCHEMA_VERSION, exercises, modules, workouts };
+}
 function loadS() {
+  let value = {};
   try {
-    const value = JSON.parse(localStorage.getItem(SK));
-    S = isRecord(value) ? value : {};
-  } catch { S = {}; }
-  S.modules = Array.isArray(S.modules) ? S.modules : [];
-  S.workouts = Array.isArray(S.workouts) ? S.workouts : [];
+    const parsed = JSON.parse(localStorage.getItem(SK));
+    value = isRecord(parsed) ? parsed : {};
+  } catch {}
+  S = migrateState(value);
   return S;
 }
 function saveS(snapshot = null) {
@@ -446,7 +548,11 @@ const themeToggle = document.getElementById('theme-toggle');
 const volSlider = document.getElementById('vol-slider');
 function applySettingsToUI() {
   themeToggle.checked = settings.theme === 'dark';
+  document.documentElement?.setAttribute('data-theme', settings.theme);
   document.body.setAttribute('data-theme', settings.theme);
+  document.querySelector?.('meta[name="theme-color"]')?.setAttribute(
+    'content', settings.theme === 'dark' ? '#1a1a2e' : '#4CAF50'
+  );
   volSlider.value = settings.volume;
   setVol(settings.volume);
 }
@@ -467,25 +573,42 @@ volSlider.addEventListener('input', () => {
 // Upload
 function readImport(value) {
   if (!isRecord(value)) throw new Error('Ungültiges Backup');
-  const modules = value.modules === undefined ? [] : value.modules;
-  const workouts = value.workouts === undefined ? [] : value.workouts;
-  if (!Array.isArray(modules) || !Array.isArray(workouts) ||
-      !modules.every(isValidModule) || !workouts.every(isValidWorkout)) {
-    throw new Error('Ungültige Datenstruktur');
+  const looksNew = Array.isArray(value.exercises) && Array.isArray(value.modules) &&
+    value.modules.every(module => isRecord(module) && Array.isArray(module.exerciseIds));
+  if (looksNew) {
+    if (!value.exercises.every(isValidExercise) || !value.modules.every(isValidModule) ||
+        (value.workouts !== undefined && (!Array.isArray(value.workouts) ||
+          !value.workouts.every(isValidWorkout)))) {
+      throw new Error('Ungültige Datenstruktur');
+    }
+  } else {
+    const modules = value.modules === undefined ? [] : value.modules;
+    const workouts = value.workouts === undefined ? [] : value.workouts;
+    if (!Array.isArray(modules) || !Array.isArray(workouts) ||
+        !modules.every(isValidLegacyModule) || !workouts.every(isValidLegacyWorkout)) {
+      throw new Error('Ungültige Datenstruktur');
+    }
   }
 
-  const moduleIds = new Set();
+  const importedState = migrateState(value);
+  const exercises = importedState.exercises;
+  const modules = importedState.modules;
+  const workouts = importedState.workouts;
+  const exerciseIds = new Set(), moduleIds = new Set(), workoutIds = new Set();
+  for (const exercise of exercises) {
+    if (exerciseIds.has(exercise.id) || S.exercises.some(item => isValidExercise(item) && item.id === exercise.id)) {
+      throw new Error('Übungs-ID bereits vorhanden');
+    }
+    exerciseIds.add(exercise.id);
+  }
   for (const module of modules) {
-    if (moduleIds.has(module.id) ||
-        S.modules.some(item => isValidModule(item) && item.id === module.id)) {
+    if (moduleIds.has(module.id) || S.modules.some(item => isValidModule(item) && item.id === module.id)) {
       throw new Error('Modul-ID bereits vorhanden');
     }
     moduleIds.add(module.id);
   }
-  const workoutIds = new Set();
   for (const workout of workouts) {
-    if (workoutIds.has(workout.id) ||
-        S.workouts.some(item => isValidWorkout(item) && item.id === workout.id)) {
+    if (workoutIds.has(workout.id) || S.workouts.some(item => isValidWorkout(item) && item.id === workout.id)) {
       throw new Error('Workout-ID bereits vorhanden');
     }
     workoutIds.add(workout.id);
@@ -503,7 +626,7 @@ function readImport(value) {
     }
     importedSettings = { theme, volume };
   }
-  return { modules, workouts, settings: importedSettings };
+  return { exercises, modules, workouts, settings: importedSettings };
 }
 
 document.getElementById('file-input').addEventListener('change', e => {
@@ -513,6 +636,7 @@ document.getElementById('file-input').addEventListener('change', e => {
     try {
       const imported = readImport(JSON.parse(ev.target.result));
       const snapshot = JSON.stringify(S);
+      S.exercises = S.exercises.concat(imported.exercises);
       S.modules = S.modules.concat(imported.modules);
       S.workouts = S.workouts.concat(imported.workouts);
       if (!saveS(snapshot)) return;
@@ -571,155 +695,201 @@ function versionHtml() {
 
 // ── VIEW: HOME ──────────────────────────────────────────────────
 function viewHome() {
-  const mods = validModules();
+  const exercises = validExercises(), mods = validModules();
   let h = `<div class="home-view"><div class="view-header">
-    <span class="view-title">Module</span>
-    <button class="btn-fab" id="add-mod-btn" title="Modul hinzufügen">+</button>
+    <span class="view-title">Übungen &amp; Module</span>
+    <div class="home-actions">
+      <button class="btn-sm btn-edit" id="add-ex-btn">+ Übung</button>
+      <button class="btn-sm ctrl-start" style="color:#fff" id="add-mod-btn">+ Modul</button>
+    </div>
   </div>`;
-  if (!mods.length) {
+  if (!exercises.length && !mods.length) {
     h += `<div class="empty-state"><div class="empty-icon">&#127939;</div>
-      <p>Noch keine Module.<br>Tippe auf + um zu beginnen.</p></div>`;
+      <p>Noch keine Übungen oder Module.<br>Erstelle zuerst eine Übung.</p></div>`;
     return h + versionHtml() + '</div>';
   }
-  const timers = mods.filter(m => m.type === 'timer');
-  const exs    = mods.filter(m => m.type === 'exercise');
-  if (timers.length) {
-    h += `<div class="section-label">Timer-Module</div>`;
-    timers.forEach(m => {
-      const c = m.config;
+  if (exercises.length) {
+    h += `<div class="section-label">Übungen</div>`;
+    exercises.forEach(exercise => {
+      const c = exercise.config;
       h += `<div class="card">
         <div class="card-header">
-          <span class="card-title">${esc(m.name)}</span>
-          <span class="badge badge-timer">Timer</span>
-        </div>
-        <div class="card-info">${esc(c.sets)}&times; ${esc(c.exerciseDuration)}s Übung / ${esc(c.pauseDuration)}s Pause</div>
-        <div class="card-actions">
-          <button class="btn-sm ctrl-start" style="color:#fff" data-id="${esc(m.id)}" data-a="run">&#9654; Start</button>
-          <button class="btn-sm btn-edit" data-id="${esc(m.id)}" data-a="edit-timer">Bearbeiten</button>
-          <button class="btn-sm btn-del"  data-id="${esc(m.id)}" data-a="del">Löschen</button>
-        </div></div>`;
-    });
-  }
-  if (exs.length) {
-    h += `<div class="section-label">Übungs-Module</div>`;
-    exs.forEach(m => {
-      const c = m.config;
-      h += `<div class="card">
-        <div class="card-header">
-          <span class="card-title">${esc(m.name)}</span>
+          <span class="card-title">${esc(exercise.name)}</span>
           <span class="badge badge-ex">Übung</span>
         </div>
         ${imageHtml(c.imageBase64)}
         ${c.description ? `<div class="card-info">${esc(c.description.slice(0,80))}${c.description.length>80?'…':''}</div>` : ''}
         <div class="card-actions">
-          <button class="btn-sm btn-edit" data-id="${esc(m.id)}" data-a="edit-ex">Bearbeiten</button>
-          <button class="btn-sm btn-del"  data-id="${esc(m.id)}" data-a="del">Löschen</button>
+          <button class="btn-sm btn-edit" data-id="${esc(exercise.id)}" data-a="edit-ex">Bearbeiten</button>
+          <button class="btn-sm btn-del" data-id="${esc(exercise.id)}" data-a="del-ex">Löschen</button>
+        </div></div>`;
+    });
+  }
+  if (mods.length) {
+    h += `<div class="section-label">Module</div>`;
+    mods.forEach(mod => {
+      const names = moduleExercises(mod).map(exercise => exercise.name).join(', ') || 'Keine gültigen Übungen';
+      const info = mod.type === 'timer'
+        ? `${mod.config.sets} × ${mod.config.exerciseDuration}s / ${mod.config.pauseDuration}s Pause`
+        : `${esc(mod.config.repetitions)} Wiederholungen`;
+      h += `<div class="card">
+        <div class="card-header">
+          <span class="card-title">${esc(mod.name)}</span>
+          <span class="badge ${mod.type === 'timer' ? 'badge-timer' : 'badge-ex'}">${mod.type === 'timer' ? 'Timer' : 'Wiederholungen'}</span>
+        </div>
+        <div class="card-info">${esc(names)}</div>
+        <div class="card-info">${info}</div>
+        <div class="card-actions">
+          ${mod.type === 'timer' ? `<button class="btn-sm ctrl-start" style="color:#fff" data-id="${esc(mod.id)}" data-a="run">&#9654; Start</button>` : ''}
+          <button class="btn-sm btn-edit" data-id="${esc(mod.id)}" data-a="edit-module">Bearbeiten</button>
+          <button class="btn-sm btn-del" data-id="${esc(mod.id)}" data-a="del-module">Löschen</button>
         </div></div>`;
     });
   }
   return h + versionHtml() + '</div>';
 }
 function bindHome() {
-  document.getElementById('add-mod-btn')?.addEventListener('click', showTypePicker);
+  document.getElementById('add-ex-btn')?.addEventListener('click', () => go('exerciseForm', {}));
+  document.getElementById('add-mod-btn')?.addEventListener('click', showModuleTypePicker);
   document.querySelectorAll('[data-a]').forEach(b => b.addEventListener('click', () => {
     const id = b.dataset.id, a = b.dataset.a;
-    const module = findModule(id);
     if (a === 'run') {
-      if (module?.type === 'timer') go('timerRun', { mod: module });
-    } else if (a === 'edit-timer') {
-      if (module?.type === 'timer') go('timerForm', { id });
+      const mod = findModule(id);
+      if (mod?.type === 'timer') go('timerRun', { mod });
     } else if (a === 'edit-ex') {
-      if (module?.type === 'exercise') go('exerciseForm', { id });
-    } else if (a === 'del') {
+      if (findExercise(id)) go('exerciseForm', { id });
+    } else if (a === 'edit-module') {
+      const mod = findModule(id);
+      if (mod) go('timerForm', { id, type: mod.type });
+    } else if (a === 'del-ex') {
+      if (!confirm('Übung löschen?')) return;
+      if (S.modules.some(mod => Array.isArray(mod.exerciseIds) && mod.exerciseIds.includes(id))) {
+        toast('Diese Übung wird noch in einem Modul verwendet.', 5000); return;
+      }
+      const snapshot = JSON.stringify(S);
+      S.exercises = S.exercises.filter(x => !isRecord(x) || x.id !== id);
+      if (!saveS(snapshot)) return;
+      go('home'); toast('Übung gelöscht');
+    } else if (a === 'del-module') {
       if (!confirm('Modul löschen?')) return;
+      if (S.workouts.some(workout => Array.isArray(workout.modules) &&
+          workout.modules.some(entry => isRecord(entry) && entry.moduleId === id))) {
+        toast('Dieses Modul wird noch in einem Workout verwendet.', 5000); return;
+      }
       const snapshot = JSON.stringify(S);
       S.modules = S.modules.filter(x => !isRecord(x) || x.id !== id);
       if (!saveS(snapshot)) return;
-      go('home'); toast('Gelöscht');
+      go('home'); toast('Modul gelöscht');
     }
   }));
 }
-function showTypePicker() {
+function showModuleTypePicker() {
   const bd = document.createElement('div');
+  const close = () => bd.remove();
   bd.className = 'sheet-backdrop';
   bd.innerHTML = `<div class="sheet">
     <div class="sheet-title">Modul-Typ wählen</div>
     <div class="type-grid">
       <div class="type-card" id="pick-timer"><div class="type-icon">&#9201;</div><div class="type-label">Timer</div></div>
-      <div class="type-card" id="pick-ex"><div class="type-icon">&#127939;</div><div class="type-label">Übung</div></div>
+      <div class="type-card" id="pick-reps"><div class="type-icon">&#128279;</div><div class="type-label">Wiederholungen</div></div>
     </div>
     <button class="btn-secondary" id="pick-cancel">Abbrechen</button>
   </div>`;
   document.body.appendChild(bd);
-  bd.querySelector('#pick-timer').addEventListener('click', () => { document.body.removeChild(bd); go('timerForm', {}); });
-  bd.querySelector('#pick-ex').addEventListener('click',    () => { document.body.removeChild(bd); go('exerciseForm', {}); });
-  bd.querySelector('#pick-cancel').addEventListener('click',() => document.body.removeChild(bd));
-  bd.addEventListener('click', e => { if (e.target === bd) document.body.removeChild(bd); });
+  bd.querySelector('#pick-timer').addEventListener('click', () => { close(); go('timerForm', { type: 'timer' }); });
+  bd.querySelector('#pick-reps').addEventListener('click', () => { close(); go('timerForm', { type: 'reps' }); });
+  bd.querySelector('#pick-cancel').addEventListener('click', close);
+  bd.addEventListener('click', e => { if (e.target === bd) close(); });
 }
 
 // ── VIEW: TIMER FORM ─────────────────────────────────────────────
-function viewTimerForm({ id } = {}) {
+function viewTimerForm({ id, type = 'timer' } = {}) {
   const m = id ? findModule(id) : null;
   if (id && !m) {
     return `<button class="btn-back" id="back">&#8592; Zurück</button>
       <div class="empty-state"><p>Modul nicht gefunden.</p></div>`;
   }
-  const c = m?.config || { exerciseDuration: 45, pauseDuration: 30, sets: 3 };
+  const moduleType = m?.type || type;
+  const c = m?.config || (moduleType === 'timer'
+    ? { exerciseDuration: 45, pauseDuration: 30, sets: 3 }
+    : { repetitions: 10 });
+  const selected = new Set(m?.exerciseIds || []);
+  const options = validExercises().map(exercise => `<label class="exercise-option">
+    <input type="checkbox" class="module-exercise-cb" data-id="${esc(exercise.id)}" ${selected.has(exercise.id) ? 'checked' : ''}>
+    <span>${esc(exercise.name)}</span></label>`).join('');
   return `<button class="btn-back" id="back">&#8592; Zurück</button>
   <div class="form-card">
-    <div class="form-group"><label class="form-label">Name der Übung</label>
-      <input class="form-input" id="f-name" type="text" placeholder="z.B. Wall-sit" value="${esc(m?.name||'')}"></div>
-    <div class="form-row">
+    <div class="form-group"><label class="form-label">Name des Modules</label>
+      <input class="form-input" id="f-name" type="text" placeholder="z.B. Oberkörper" value="${esc(m?.name||'')}"></div>
+    <div class="form-group"><label class="form-label">Übungen im Modul</label>
+      <div class="exercise-options">${options || '<p class="card-info">Erstelle zuerst Übungen.</p>'}</div></div>
+    ${moduleType === 'timer' ? `<div class="form-row">
       <div class="form-group"><label class="form-label">Übungszeit (s)</label>
         <input class="form-input" id="f-ex" type="number" min="1" max="${MAX_DURATION}" value="${esc(c.exerciseDuration)}"></div>
       <div class="form-group"><label class="form-label">Pausenzeit (s)</label>
         <input class="form-input" id="f-pa" type="number" min="0" max="${MAX_DURATION}" value="${esc(c.pauseDuration)}"></div>
     </div>
     <div class="form-group"><label class="form-label">Sätze</label>
-      <input class="form-input" id="f-sets" type="number" min="1" max="${MAX_SETS}" value="${esc(c.sets)}"></div>
+      <input class="form-input" id="f-sets" type="number" min="1" max="${MAX_SETS}" value="${esc(c.sets)}"></div>` :
+    `<div class="form-group"><label class="form-label">Wiederholungen</label>
+      <input class="form-input" id="f-reps" type="number" min="1" max="${MAX_SETS}" value="${esc(c.repetitions)}"></div>`}
     <button class="btn-primary" id="save-btn">${m ? 'Speichern' : 'Erstellen'}</button>
   </div>`;
 }
-function bindTimerForm({ id } = {}) {
+function bindTimerForm({ id, type = 'timer' } = {}) {
   document.getElementById('back')?.addEventListener('click', () => go('home'));
   document.getElementById('save-btn')?.addEventListener('click', () => {
+    const m = id ? findModule(id) : null;
+    if (id && !m) { toast('Modul nicht gefunden.'); return; }
+    const moduleType = m?.type || type;
     const name = document.getElementById('f-name').value.trim();
     if (!name) { toast('Bitte Name eingeben'); return; }
-    const exerciseDuration = Number(document.getElementById('f-ex').value);
-    const pauseDuration = Number(document.getElementById('f-pa').value);
-    const sets = Number(document.getElementById('f-sets').value);
-    if (!Number.isInteger(exerciseDuration) || exerciseDuration < 1 || exerciseDuration > MAX_DURATION ||
-        !Number.isInteger(pauseDuration) || pauseDuration < 0 || pauseDuration > MAX_DURATION ||
-        !Number.isInteger(sets) || sets < 1 || sets > MAX_SETS) {
-      toast(`Bitte gültige Werte eingeben (Zeit max. ${MAX_DURATION}s, Sätze max. ${MAX_SETS}).`, 5000);
-      return;
-    }
-    const cfg = { exerciseDuration, pauseDuration, sets };
-    const snapshot = JSON.stringify(S);
-    if (id) {
-      const m = findModule(id);
-      if (!m) { toast('Modul nicht gefunden.'); return; }
-      m.name = name; m.config = cfg;
+    const exerciseIds = Array.from(document.querySelectorAll('.module-exercise-cb'))
+      .filter(checkbox => checkbox.checked).map(checkbox => checkbox.dataset.id);
+    if (!exerciseIds.length) { toast('Bitte mindestens eine Übung auswählen.'); return; }
+    let config;
+    if (moduleType === 'timer') {
+      const exerciseDuration = Number(document.getElementById('f-ex').value);
+      const pauseDuration = Number(document.getElementById('f-pa').value);
+      const sets = Number(document.getElementById('f-sets').value);
+      if (!isIntegerInRange(exerciseDuration, 1, MAX_DURATION) ||
+          !isIntegerInRange(pauseDuration, 0, MAX_DURATION) ||
+          !isIntegerInRange(sets, 1, MAX_SETS)) {
+        toast(`Bitte gültige Werte eingeben (Zeit max. ${MAX_DURATION}s, Sätze max. ${MAX_SETS}).`, 5000);
+        return;
+      }
+      config = { exerciseDuration, pauseDuration, sets };
     } else {
-      S.modules.push({ id: uid(), type: 'timer', name, config: cfg });
+      const repetitions = Number(document.getElementById('f-reps').value);
+      if (!isIntegerInRange(repetitions, 1, MAX_SETS)) {
+        toast(`Bitte gültige Wiederholungen eingeben (max. ${MAX_SETS}).`, 5000); return;
+      }
+      config = { repetitions };
+    }
+    const snapshot = JSON.stringify(S);
+    if (m) {
+      m.name = name; m.exerciseIds = exerciseIds; m.config = config;
+    } else {
+      S.modules.push({ id: uid(), name, type: moduleType, exerciseIds, config });
     }
     if (!saveS(snapshot)) return;
-    go('home'); toast(id ? 'Aktualisiert' : 'Timer erstellt');
+    go('home');
+    toast(id ? 'Aktualisiert' : moduleType === 'timer' ? 'Timer-Modul erstellt' : 'Modul für Wiederholungen erstellt');
   });
 }
 
 // ── VIEW: EXERCISE FORM ──────────────────────────────────────────
 function viewExForm({ id } = {}) {
-  const m = id ? findModule(id) : null;
-  if (id && !m) {
+  const exercise = id ? findExercise(id) : null;
+  if (id && !exercise) {
     return `<button class="btn-back" id="back">&#8592; Zurück</button>
-      <div class="empty-state"><p>Modul nicht gefunden.</p></div>`;
+      <div class="empty-state"><p>Übung nicht gefunden.</p></div>`;
   }
-  const c = m?.config || { imageBase64: '', description: '' };
+  const c = exercise?.config || { imageBase64: '', description: '' };
   return `<button class="btn-back" id="back">&#8592; Zurück</button>
   <div class="form-card">
-    <div class="form-group"><label class="form-label">Name</label>
-      <input class="form-input" id="f-name" type="text" placeholder="z.B. Liegestütz" value="${esc(m?.name||'')}"></div>
+    <div class="form-group"><label class="form-label">Name der Übung</label>
+      <input class="form-input" id="f-name" type="text" placeholder="z.B. Plank" value="${esc(exercise?.name||'')}"></div>
     <div class="form-group"><label class="form-label">Bild (optional)</label>
       <input type="file" id="f-img-file" accept="image/*" style="display:none">
       <button class="btn-secondary" id="pick-img" style="margin-top:0">&#128247; Bild wählen</button>
@@ -727,29 +897,29 @@ function viewExForm({ id } = {}) {
     </div>
     <div class="form-group"><label class="form-label">Beschreibung (optional)</label>
       <textarea class="form-textarea" id="f-desc">${esc(c.description||'')}</textarea></div>
-    <button class="btn-primary" id="save-btn">${m ? 'Speichern' : 'Erstellen'}</button>
+    <button class="btn-primary" id="save-btn">${exercise ? 'Speichern' : 'Erstellen'}</button>
   </div>`;
 }
 function bindExForm({ id } = {}) {
   document.getElementById('back')?.addEventListener('click', () => go('home'));
-  const m = id ? findModule(id) : null;
-  let imgData = m?.config?.imageBase64 || '';
+  const exercise = id ? findExercise(id) : null;
+  let imgData = exercise?.config?.imageBase64 || '';
   document.getElementById('save-btn')?.addEventListener('click', () => {
-    if (id && !m) { toast('Modul nicht gefunden.'); return; }
+    if (id && !exercise) { toast('Übung nicht gefunden.'); return; }
     const name = document.getElementById('f-name').value.trim();
     if (!name) { toast('Bitte Name eingeben'); return; }
     const description = document.getElementById('f-desc').value.trim();
     const snapshot = JSON.stringify(S);
-    if (id) {
-      m.name = name;
-      m.config = { imageBase64: imgData, description };
+    if (exercise) {
+      exercise.name = name;
+      exercise.config = { imageBase64: imgData, description };
     } else {
-      S.modules.push({ id: uid(), type: 'exercise', name, config: { imageBase64: imgData, description } });
+      S.exercises.push({ id: uid(), name, config: { imageBase64: imgData, description } });
     }
     if (!saveS(snapshot)) return;
     go('home'); toast(id ? 'Aktualisiert' : 'Übung erstellt');
   });
-  if (!m && id) return;
+  if (!exercise && id) return;
   document.getElementById('pick-img')?.addEventListener('click', () =>
     document.getElementById('f-img-file')?.click());
   document.getElementById('f-img-file')?.addEventListener('change', e => {
@@ -775,7 +945,7 @@ function viewWorkoutCreate() {
     <div class="form-group"><label class="form-label">Workout-Name</label>
       <input class="form-input" id="w-name" type="text" placeholder="z.B. Leg Day A"></div>
     <div id="workout-slots"></div>
-    <button class="btn-secondary" id="add-slot" type="button">+ Übung hinzufügen</button>
+    <button class="btn-secondary" id="add-slot" type="button">+ Modul hinzufügen</button>
     <button class="btn-primary" id="save-w" type="button">Workout speichern</button>`;
 }
 function bindWorkoutCreate() {
@@ -788,11 +958,11 @@ function bindWorkoutCreate() {
   function renderSlots() {
     slotsEl.innerHTML = draft.map((slot, i) => {
       const opts = validModules().map(m =>
-        `<option value="${esc(m.id)}" ${slot.moduleId === m.id ? 'selected' : ''}>${esc(m.name)} (${m.type==='timer'?'Timer':'Übung'})</option>`
+        `<option value="${esc(m.id)}" ${slot.moduleId === m.id ? 'selected' : ''}>${esc(m.name)} (${m.type==='timer'?'Timer':'Wiederholungen'})</option>`
       ).join('');
       return `<div class="slot-card">
         <div class="card-header">
-          <div class="slot-header">Übung ${i + 1}</div>
+          <div class="slot-header">Modul ${i + 1}</div>
           <button class="btn-sm btn-del" type="button" data-remove="${i}">Entfernen</button>
         </div>
         <div class="form-group"><label class="form-label">Modul</label>
@@ -801,7 +971,7 @@ function bindWorkoutCreate() {
           </select></div>
         <div class="form-group"><label class="form-label">Intensität (optional, z.B. 3&times;60s)</label>
           <input class="form-input" type="text" data-slot="${i}" data-field="intensity" value="${esc(slot.intensity)}" placeholder="3&times;60s"></div>
-        <div class="form-group"><label class="form-label">Sätze</label>
+        <div class="form-group"><label class="form-label">Sätze / Wiederholungen</label>
           <input class="form-input" type="number" min="1" max="50" data-slot="${i}" data-field="sets" value="${esc(slot.sets)}"></div>
       </div>`;
     }).join('');
@@ -834,21 +1004,21 @@ function bindWorkoutCreate() {
   document.getElementById('save-w').addEventListener('click', () => {
     const name = document.getElementById('w-name')?.value.trim();
     if (!name) { toast('Bitte Name eingeben'); return; }
-    if (!draft.length) { toast('Bitte mindestens eine Übung hinzufügen'); return; }
-    const exercises = [];
+    if (!draft.length) { toast('Bitte mindestens ein Modul hinzufügen'); return; }
+    const modules = [];
     for (let i = 0; i < draft.length; i++) {
       const slot = draft[i];
       if (!slot.moduleId || !findModule(slot.moduleId)) {
-        toast(`Bitte Übung ${i + 1} wählen`); return;
+        toast(`Bitte Modul ${i + 1} wählen`); return;
       }
-      exercises.push({
+      modules.push({
         moduleId: slot.moduleId,
         intensity: slot.intensity.trim(),
         sets: Array.from({ length: slot.sets }, (_, j) => ({ index: j + 1, done: false }))
       });
     }
     const snapshot = JSON.stringify(S);
-    S.workouts.push({ id: uid(), name, exercises });
+    S.workouts.push({ id: uid(), name, modules });
     if (!saveS(snapshot)) return;
     go('workoutList'); toast('Workout gespeichert');
   });
@@ -868,12 +1038,12 @@ function viewWorkoutList() {
     return h;
   }
   workouts.forEach(w => {
-    const names = w.exercises.map(e => {
+    const names = w.modules.map(e => {
       const m = findModule(e.moduleId);
       return (m ? esc(m.name) : '<i>gelöscht</i>') + (e.intensity ? ' &middot; ' + esc(e.intensity) : '');
     });
-    const total = w.exercises.reduce((s,e)=>s+e.sets.length,0);
-    const done  = w.exercises.reduce((s,e)=>s+e.sets.filter(x=>x.done).length,0);
+    const total = w.modules.reduce((s,e)=>s+e.sets.length,0);
+    const done  = w.modules.reduce((s,e)=>s+e.sets.filter(x=>x.done).length,0);
     const pct   = total ? Math.round(done/total*100) : 0;
     h += `<div class="card">
       <div class="card-header">
@@ -902,7 +1072,7 @@ function bindWorkoutList() {
     } else if (a === 'reset') {
       if (!workout) return;
       const snapshot = JSON.stringify(S);
-      workout.exercises.forEach(e => e.sets.forEach(s => s.done = false));
+      workout.modules.forEach(e => e.sets.forEach(s => s.done = false));
       if (!saveS(snapshot)) return;
       go('workoutList'); toast('Fortschritt zurückgesetzt');
     } else if (a === 'del') {
@@ -921,8 +1091,8 @@ function viewWorkoutRun({ workout: w } = {}) {
     return `<button class="btn-back" id="back">&#8592; Zurück</button>
       <div class="empty-state"><p>Workout nicht gefunden oder ungültig.</p></div>`;
   }
-  const total = w.exercises.reduce((s,e)=>s+e.sets.length,0);
-  const done  = w.exercises.reduce((s,e)=>s+e.sets.filter(x=>x.done).length,0);
+  const total = w.modules.reduce((s,e)=>s+e.sets.length,0);
+  const done  = w.modules.reduce((s,e)=>s+e.sets.filter(x=>x.done).length,0);
   const pct   = total ? Math.round(done/total*100) : 0;
   let h = `<button class="btn-back" id="back">&#8592; Zurück</button>
     <div class="run-header">
@@ -930,17 +1100,19 @@ function viewWorkoutRun({ workout: w } = {}) {
       <span id="run-count" style="font-size:.82rem;color:var(--text-muted)">${done}/${total}</span>
     </div>
     <div class="progress-wrap"><div class="progress-bar" id="run-bar" style="width:${pct}%"></div></div>`;
-  w.exercises.forEach((ex, ei) => {
+  w.modules.forEach((ex, ei) => {
     const mod = findModule(ex.moduleId);
     const mname = mod ? mod.name : '(gelöscht)';
+    const exercises = mod ? moduleExercises(mod) : [];
+    const exerciseNames = exercises.map(exercise => exercise.name).join(', ') || 'Keine gültigen Übungen';
     h += `<div class="card">
       <div class="card-header">
         <span class="card-title">${esc(mname)}</span>
-        ${mod ? `<span class="badge ${mod.type==='timer'?'badge-timer':'badge-ex'}">${mod.type==='timer'?'Timer':'Übung'}</span>` : ''}
+        ${mod ? `<span class="badge ${mod.type==='timer'?'badge-timer':'badge-ex'}">${mod.type==='timer'?'Timer':'Wiederholungen'}</span>` : ''}
       </div>
       ${ex.intensity ? `<div class="card-info">${esc(ex.intensity)}</div>` : ''}
-      ${mod?.type==='exercise' ? imageHtml(mod.config.imageBase64) : ''}
-      ${mod?.type==='exercise'&&mod.config.description ? `<div class="card-info">${esc(mod.config.description)}</div>` : ''}
+      <div class="card-info">${esc(exerciseNames)}</div>
+      ${exercises.map(exercise => `${imageHtml(exercise.config.imageBase64, exercise.name)}${exercise.config.description ? `<div class="card-info">${esc(exercise.config.description)}</div>` : ''}`).join('')}
       <div>`;
     ex.sets.forEach((set, si) => {
       h += `<div class="set-row">
@@ -958,19 +1130,19 @@ function bindWorkoutRun({ workout: w } = {}) {
   if (!isValidWorkout(w)) return;
   document.querySelectorAll('.set-cb').forEach(cb => cb.addEventListener('change', () => {
     const ei = Number(cb.dataset.ei), si = Number(cb.dataset.si);
-    const set = w.exercises[ei]?.sets[si];
+    const set = w.modules[ei]?.sets[si];
     if (!set) return;
     const snapshot = JSON.stringify(S);
     set.done = cb.checked;
     cb.nextElementSibling?.classList.toggle('done', cb.checked);
     const sw = findWorkout(w.id);
-    const storedSet = sw?.exercises[ei]?.sets[si];
+    const storedSet = sw?.modules[ei]?.sets[si];
     if (storedSet) {
       storedSet.done = cb.checked;
       if (!saveS(snapshot)) return;
     }
-    const total = w.exercises.reduce((s,e)=>s+e.sets.length,0);
-    const done  = w.exercises.reduce((s,e)=>s+e.sets.filter(x=>x.done).length,0);
+    const total = w.modules.reduce((s,e)=>s+e.sets.length,0);
+    const done  = w.modules.reduce((s,e)=>s+e.sets.filter(x=>x.done).length,0);
     const pct = total ? Math.round(done / total * 100) : 0;
     document.getElementById('run-bar').style.width = pct + '%';
     document.getElementById('run-count').textContent = `${done}/${total}`;
@@ -985,21 +1157,31 @@ function bindWorkoutRun({ workout: w } = {}) {
 
 // ── VIEW: TIMER RUN ──────────────────────────────────────────────
 function buildReps(mod) {
+  const exercises = moduleExercises(mod);
+  if (!exercises.length) return [];
   const exerciseDuration = Number(mod.config.exerciseDuration);
   const pauseDuration = Number(mod.config.pauseDuration);
   const sets = Number(mod.config.sets);
-  const name = String(mod.name);
-  const r = [{ Time: 3, Exercises: 'Start' }];
-  for (let i = 0; i < sets; i++) {
-    r.push({ Time: exerciseDuration, Exercises: name });
-    if (i < sets - 1 && pauseDuration > 0)
-      r.push({ Time: pauseDuration, Exercises: 'Pause' });
+  const phases = [{ Time: 3, Exercises: 'Start' }];
+  let phaseCount = 0;
+  for (const exercise of exercises) {
+    for (let i = 0; i < sets; i++) {
+      if (phaseCount > 0 && pauseDuration > 0)
+        phases.push({ Time: pauseDuration, Exercises: 'Pause' });
+      phases.push({ Time: exerciseDuration, Exercises: exercise.name });
+      phaseCount++;
+    }
   }
-  return r;
+  const reps = [];
+  phases.forEach((phase, index) => {
+    if (index > 0) reps.push({ Time: 1, Exercises: 'Übergang' });
+    reps.push(phase);
+  });
+  return reps;
 }
 
 function viewTimerRun({ mod } = {}) {
-  if (!isValidModule(mod) || mod.type !== 'timer') {
+  if (!isValidModule(mod) || mod.type !== 'timer' || !moduleExercises(mod).length) {
     return `<button class="btn-back" id="back">&#8592; Zurück</button>
       <div class="empty-state"><p>Timer nicht gefunden oder ungültig.</p></div>`;
   }
@@ -1026,7 +1208,7 @@ function viewTimerRun({ mod } = {}) {
 }
 
 function bindTimerRun({ mod, returnTo } = {}) {
-  if (!isValidModule(mod) || mod.type !== 'timer') {
+  if (!isValidModule(mod) || mod.type !== 'timer' || !moduleExercises(mod).length) {
     document.getElementById('back')?.addEventListener('click', () => go('home'));
     return;
   }
@@ -1316,12 +1498,17 @@ if (!validModules().length) {
       const exerciseDuration = Number(exItems[0].Time);
       const pauseDuration = paItems[0] && Number.isFinite(Number(paItems[0].Time))
         ? Number(paItems[0].Time) : 30;
+      const exercise = {
+        id: uid(), name: exItems[0].Exercises,
+        config: { imageBase64: '', description: '' }
+      };
       const candidate = {
-        id: uid(), type: 'timer', name: exItems[0].Exercises,
+        id: uid(), name: exItems[0].Exercises, type: 'timer', exerciseIds: [exercise.id],
         config: { exerciseDuration, pauseDuration, sets: exItems.length }
       };
-      if (isValidModule(candidate)) {
+      if (isValidExercise(exercise) && isValidModule(candidate)) {
         const snapshot = JSON.stringify(S);
+        S.exercises.push(exercise);
         S.modules.push(candidate);
         saveS(snapshot);
       }

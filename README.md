@@ -4,11 +4,11 @@ OSA ist eine installierbare Progressive Web App (PWA) für Sport- und Intervall-
 
 ## Funktionen
 
-- Timer-Module mit Übungszeit, Pausenzeit und Satzzahl
-- Übungsmodule mit optionalem Bild und Beschreibung
-- Workouts mit beliebig vielen Übungen und Sätzen
-- Satzverfolgung und Fortschritt
-- Timer mit Start, Pause, Fortsetzen, Stopp und Reset
+- Eigenständige Übungen wie „Plank“ oder „Sit-ups“ mit optionalem Bild und Beschreibung
+- Module für Timer oder Wiederholungen; beide können mehrere bereits erstellte Übungen enthalten
+- Timer-Module mit Übungszeit, Pausenzeit und Satzzahl; Wiederholungs-Module mit Wiederholungszahl
+- Workouts mit beliebig vielen Modulen und Satzverfolgung
+- Timer mit Start, Pause, Fortsetzen, Stopp und Reset; zwischen allen Phasen liegt ein 1-Sekunden-Übergang
 - Start-, Signal- und Endtöne mit einstellbarer Lautstärke
 - Hell- und Dunkelmodus; Theme und Lautstärke werden gespeichert
 - JSON-Import und -Export für Backups
@@ -26,7 +26,7 @@ Dann `http://127.0.0.1:8000` im Browser öffnen. Für Service Worker und PWA-Fun
 
 ## Daten speichern
 
-Module und Workouts werden im Browser unter `osa-app` in `localStorage` gespeichert. Theme und Lautstärke liegen unter `osa-settings`; ältere Einstellungen in `osa-app` werden beim ersten Laden übernommen. **Menü → Download JSON** exportiert Module, Workouts, Theme und Lautstärke. **Upload JSON** prüft Struktur und IDs vor dem Import und übernimmt Daten nur nach erfolgreicher Prüfung. Timer-Zeiten sind auf maximal 86400 Sekunden und Satzzahlen auf maximal 1000 begrenzt.
+Übungen, Module und Workouts werden im Browser unter `osa-app` in `localStorage` gespeichert. Das Datenmodell verwendet die Hierarchie **Workout → Modul → Übungen**. Ältere Stände mit Übungsmodulen werden beim Laden automatisch migriert; Workout-Fortschritt und Einstellungen bleiben erhalten. Theme und Lautstärke liegen unter `osa-settings`; ältere Einstellungen in `osa-app` werden beim ersten Laden übernommen. **Menü → Download JSON** exportiert Übungen, Module, Workouts, Theme und Lautstärke. **Upload JSON** akzeptiert neue und alte Backups, prüft Struktur und IDs vor dem Import und übernimmt Daten nur nach erfolgreicher Prüfung. Timer-Zeiten sind auf maximal 86400 Sekunden und Satzzahlen beziehungsweise Wiederholungen auf maximal 1000 begrenzt.
 
 ## GitHub Pages
 
