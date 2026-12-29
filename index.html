@@ -89,6 +89,24 @@
     .home-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
     .exercise-options { display: grid; gap: 8px; max-height: 220px; overflow-y: auto; }
     .exercise-option { display: flex; align-items: center; gap: 8px; color: var(--text); }
+    .module-exercise-list { display: grid; gap: 10px; max-height: 520px; overflow-y: auto; }
+    .module-exercise-row { padding: 10px; border: 1px solid var(--border); border-radius: 10px;
+      background: var(--bg); }
+    .module-exercise-main { display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; flex-wrap: wrap; }
+    .module-exercise-order { display: flex; gap: 4px; }
+    .module-exercise-order .btn-sm { min-width: 36px; padding: 4px 8px; }
+    .module-exercise-settings { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+    .module-exercise-settings .form-group { margin-bottom: 0; }
+    .module-exercise-settings .form-label { font-size: .75rem; }
+    .module-exercise-settings .form-input, .module-exercise-settings .form-select {
+      min-height: 40px; padding: 7px 9px; font-size: .85rem; }
+    .module-pause-mode-label { grid-column: 1 / -1; }
+    .phase-link { border: none; background: none; color: inherit; font: inherit;
+      padding: 4px 0; cursor: pointer; text-align: left; text-decoration: underline;
+      text-decoration-color: var(--border); }
+    .phase-link:hover { color: var(--accent); text-decoration-color: var(--accent); }
+    .phase-hint { color: var(--text-muted); font-size: .78rem; margin: 8px 0; }
     .view-title { font-size: 1.1rem; font-weight: 700; }
     .section-label { font-size: .75rem; font-weight: 700; color: var(--text-muted);
       text-transform: uppercase; letter-spacing: .8px; margin: 16px 0 8px; }
@@ -167,7 +185,7 @@
       gap: 20px; flex-wrap: wrap; padding: 8px 0; }
     .digital-time { font-size: 2.8rem; font-weight: 800;
       font-variant-numeric: tabular-nums; letter-spacing: 2px; }
-    .timer-controls { display: grid; grid-template-columns: repeat(4,1fr); gap: 8px; }
+    .timer-controls { display: grid; grid-template-columns: repeat(5,1fr); gap: 8px; }
     .btn-ctrl { padding: 12px 4px; border: none; border-radius: 8px; font-size: .9rem;
       font-weight: 700; cursor: pointer; min-height: 48px; transition: background .2s, transform .1s; }
     .btn-ctrl:active { transform: scale(.96); }
@@ -297,11 +315,19 @@ function isIntegerInRange(value, min, max) {
   const number = Number(value);
   return Number.isInteger(number) && number >= min && number <= max;
 }
+function isValidExerciseSetting(setting) {
+  return isRecord(setting) && isValidId(setting.exerciseId) &&
+    isIntegerInRange(setting.duration, 1, MAX_DURATION) &&
+    isIntegerInRange(setting.pauseAfter, 0, MAX_DURATION) &&
+    ['timed', 'until-start'].includes(setting.pauseMode);
+}
 function isValidTimerConfig(config) {
   return isRecord(config) &&
     isIntegerInRange(config.exerciseDuration, 1, MAX_DURATION) &&
     isIntegerInRange(config.pauseDuration, 0, MAX_DURATION) &&
-    isIntegerInRange(config.sets, 1, MAX_SETS);
+    isIntegerInRange(config.sets, 1, MAX_SETS) &&
+    (config.exerciseSettings === undefined ||
+      (Array.isArray(config.exerciseSettings) && config.exerciseSettings.every(isValidExerciseSetting)));
 }
 function isValidExercise(exercise) {
   return isRecord(exercise) && isValidId(exercise.id) && typeof exercise.name === 'string' &&
@@ -363,6 +389,16 @@ function moduleExercises(mod) {
   return Array.isArray(mod?.exerciseIds)
     ? mod.exerciseIds.map(findExercise).filter(Boolean)
     : [];
+}
+function exerciseSettingFor(mod, exerciseId) {
+  const settings = Array.isArray(mod?.config?.exerciseSettings) ? mod.config.exerciseSettings : [];
+  return settings.find(setting => isRecord(setting) && setting.exerciseId === exerciseId);
+}
+function phaseTimeLabel(phase) {
+  return phase?.pauseMode === 'until-start' ? '∞' : `${phase?.Time ?? 0}s`;
+}
+function phaseDisplayName(phase) {
+  return phase?.pauseMode === 'until-start' ? `${phase.Exercises} (bis Start)` : phase.Exercises;
 }
 function uniqueMigrationId(base, used) {
   let id = base, suffix = 1;
@@ -746,6 +782,14 @@ function viewHome({ tab = 'exercises' } = {}) {
         const info = mod.type === 'timer'
           ? `${mod.config.sets} × ${mod.config.exerciseDuration}s / ${mod.config.pauseDuration}s Pause`
           : `${esc(mod.config.repetitions)} Wiederholungen`;
+        const timerDetails = mod.type === 'timer' && Array.isArray(mod.config.exerciseSettings)
+          ? moduleExercises(mod).map(exercise => {
+              const setting = exerciseSettingFor(mod, exercise.id);
+              if (!setting) return '';
+              const pause = setting.pauseMode === 'until-start' ? 'Pause bis Start' : `${setting.pauseAfter}s Pause`;
+              return `${exercise.name}: ${setting.duration}s, ${pause}`;
+            }).filter(Boolean).join(' · ')
+          : '';
         h += `<div class="card">
           <div class="card-header">
             <span class="card-title">${esc(mod.name)}</span>
@@ -753,6 +797,7 @@ function viewHome({ tab = 'exercises' } = {}) {
           </div>
           <div class="card-info">${esc(names)}</div>
           <div class="card-info">${info}</div>
+          ${timerDetails ? `<div class="card-info">${esc(timerDetails)}</div>` : ''}
           <div class="card-actions">
             ${mod.type === 'timer' ? `<button class="btn-sm ctrl-start" style="color:#fff" data-id="${esc(mod.id)}" data-a="run">&#9654; Start</button>` : ''}
             <button class="btn-sm btn-edit" data-id="${esc(mod.id)}" data-a="edit-module">Bearbeiten</button>
@@ -832,22 +877,64 @@ function viewTimerForm({ id, type = 'timer' } = {}) {
     ? { exerciseDuration: 45, pauseDuration: 30, sets: 3 }
     : { repetitions: 10 });
   const selected = new Set(m?.exerciseIds || []);
-  const options = validExercises().map(exercise => `<label class="exercise-option">
+  const exercises = validExercises();
+  const options = exercises.map(exercise => `<label class="exercise-option">
     <input type="checkbox" class="module-exercise-cb" data-id="${esc(exercise.id)}" ${selected.has(exercise.id) ? 'checked' : ''}>
     <span>${esc(exercise.name)}</span></label>`).join('');
+  const orderedExercises = [
+    ...Array.from(selected).map(findExercise).filter(Boolean),
+    ...exercises.filter(exercise => !selected.has(exercise.id))
+  ];
+  const timerRows = orderedExercises.map(exercise => {
+    const setting = exerciseSettingFor(m, exercise.id);
+    const duration = setting?.duration ?? c.exerciseDuration;
+    const pauseAfter = setting?.pauseAfter ?? c.pauseDuration;
+    const pauseMode = setting?.pauseMode || 'timed';
+    return `<div class="module-exercise-row" data-id="${esc(exercise.id)}">
+      <div class="module-exercise-main">
+        <label class="exercise-option">
+          <input type="checkbox" class="module-exercise-cb" data-id="${esc(exercise.id)}" ${selected.has(exercise.id) ? 'checked' : ''}>
+          <span>${esc(exercise.name)}</span>
+        </label>
+        <div class="module-exercise-order" aria-label="Reihenfolge von ${esc(exercise.name)}">
+          <button type="button" class="btn-sm btn-edit" data-move="up" aria-label="Übung nach oben">&#8593;</button>
+          <button type="button" class="btn-sm btn-edit" data-move="down" aria-label="Übung nach unten">&#8595;</button>
+        </div>
+      </div>
+      <div class="module-exercise-settings">
+        <div class="form-group"><label class="form-label">Übungszeit (s)
+          <input class="form-input module-exercise-duration" type="number" min="1" max="${MAX_DURATION}" value="${esc(duration)}">
+        </label></div>
+        <div class="form-group"><label class="form-label">Pause (s)
+          <input class="form-input module-exercise-pause" type="number" min="0" max="${MAX_DURATION}" value="${esc(pauseAfter)}" ${pauseMode === 'until-start' ? 'disabled' : ''}>
+        </label></div>
+        <label class="form-label module-pause-mode-label">Pausenende
+          <select class="form-select module-pause-mode">
+            <option value="timed" ${pauseMode === 'timed' ? 'selected' : ''}>zeitlich</option>
+            <option value="until-start" ${pauseMode === 'until-start' ? 'selected' : ''}>bis Start drücken</option>
+          </select>
+        </label>
+      </div>
+    </div>`;
+  }).join('');
+  const exerciseEditor = moduleType === 'timer'
+    ? `<p class="phase-hint">Auswählen und mit ↑ / ↓ die Reihenfolge festlegen. Zeiten können pro Übung abweichen.</p>
+       <div class="module-exercise-list">${timerRows || '<p class="card-info">Erstelle zuerst Übungen.</p>'}</div>`
+    : `<div class="exercise-options">${options || '<p class="card-info">Erstelle zuerst Übungen.</p>'}</div>`;
   return `<button class="btn-back" id="back">&#8592; Zurück</button>
   <div class="form-card">
-    <div class="form-group"><label class="form-label">Name des Modules</label>
+    <div class="form-group"><label class="form-label">Name des Moduls</label>
       <input class="form-input" id="f-name" type="text" placeholder="z.B. Oberkörper" value="${esc(m?.name||'')}"></div>
-    <div class="form-group"><label class="form-label">Übungen im Modul</label>
-      <div class="exercise-options">${options || '<p class="card-info">Erstelle zuerst Übungen.</p>'}</div></div>
-    ${moduleType === 'timer' ? `<div class="form-row">
-      <div class="form-group"><label class="form-label">Übungszeit (s)</label>
-        <input class="form-input" id="f-ex" type="number" min="1" max="${MAX_DURATION}" value="${esc(c.exerciseDuration)}"></div>
-      <div class="form-group"><label class="form-label">Pausenzeit (s)</label>
-        <input class="form-input" id="f-pa" type="number" min="0" max="${MAX_DURATION}" value="${esc(c.pauseDuration)}"></div>
-    </div>
-    <div class="form-group"><label class="form-label">Sätze</label>
+    <div class="form-group"><label class="form-label">Übungen im Modul</label>${exerciseEditor}</div>
+    ${moduleType === 'timer' ? `<div class="form-group"><label class="form-label">Standardzeiten (s)</label>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Übungszeit</label>
+          <input class="form-input" id="f-ex" type="number" min="1" max="${MAX_DURATION}" value="${esc(c.exerciseDuration)}"></div>
+        <div class="form-group"><label class="form-label">Pausenzeit</label>
+          <input class="form-input" id="f-pa" type="number" min="0" max="${MAX_DURATION}" value="${esc(c.pauseDuration)}"></div>
+      </div>
+      <p class="phase-hint">Standardwerte für Zeilen ohne eigene Einstellung.</p></div>
+    <div class="form-group"><label class="form-label">Sätze pro Übung</label>
       <input class="form-input" id="f-sets" type="number" min="1" max="${MAX_SETS}" value="${esc(c.sets)}"></div>` :
     `<div class="form-group"><label class="form-label">Wiederholungen</label>
       <input class="form-input" id="f-reps" type="number" min="1" max="${MAX_SETS}" value="${esc(c.repetitions)}"></div>`}
@@ -856,15 +943,62 @@ function viewTimerForm({ id, type = 'timer' } = {}) {
 }
 function bindTimerForm({ id, type = 'timer' } = {}) {
   document.getElementById('back')?.addEventListener('click', () => go('home', { tab: 'modules' }));
+
+  if ((id ? findModule(id)?.type : type) === 'timer') {
+    document.querySelectorAll('[data-move]').forEach(button => button.addEventListener('click', () => {
+      const row = button.closest('.module-exercise-row');
+      if (!row?.parentNode) return;
+      if (button.dataset.move === 'up' && row.previousElementSibling) {
+        row.parentNode.insertBefore(row, row.previousElementSibling);
+      } else if (button.dataset.move === 'down' && row.nextElementSibling) {
+        row.parentNode.insertBefore(row.nextElementSibling, row);
+      }
+    }));
+    document.querySelectorAll('select.module-pause-mode').forEach(select => {
+      const updatePauseInput = () => {
+        const row = select.closest('.module-exercise-row');
+        const input = row?.querySelector('.module-exercise-pause');
+        if (input) input.disabled = select.value === 'until-start';
+      };
+      select.addEventListener('change', updatePauseInput);
+      updatePauseInput();
+    });
+  }
+
   document.getElementById('save-btn')?.addEventListener('click', () => {
     const m = id ? findModule(id) : null;
     if (id && !m) { toast('Modul nicht gefunden.'); return; }
     const moduleType = m?.type || type;
     const name = document.getElementById('f-name').value.trim();
     if (!name) { toast('Bitte Name eingeben'); return; }
-    const exerciseIds = Array.from(document.querySelectorAll('.module-exercise-cb'))
-      .filter(checkbox => checkbox.checked).map(checkbox => checkbox.dataset.id);
-    if (!exerciseIds.length) { toast('Bitte mindestens eine Übung auswählen.'); return; }
+    let exerciseIds = [], exerciseSettings = [];
+    if (moduleType === 'timer') {
+      const rows = Array.from(document.querySelectorAll('.module-exercise-row'));
+      const selectedRows = rows.filter(row => row.querySelector('.module-exercise-cb')?.checked);
+      exerciseIds = selectedRows.map(row => row.dataset.id);
+      if (!exerciseIds.length) { toast('Bitte mindestens eine Übung auswählen.'); return; }
+      for (const row of selectedRows) {
+        const duration = Number(row.querySelector('.module-exercise-duration').value);
+        const pauseAfter = Number(row.querySelector('.module-exercise-pause').value);
+        const pauseMode = row.querySelector('select.module-pause-mode').value;
+        if (!isIntegerInRange(duration, 1, MAX_DURATION) ||
+            !isIntegerInRange(pauseAfter, 0, MAX_DURATION) ||
+            !['timed', 'until-start'].includes(pauseMode)) {
+          toast(`Bitte gültige Zeiten für ${row.dataset.id} eingeben (Zeit max. ${MAX_DURATION}s).`, 5000);
+          return;
+        }
+        exerciseSettings.push({
+          exerciseId: row.dataset.id,
+          duration,
+          pauseAfter: pauseMode === 'until-start' ? 0 : pauseAfter,
+          pauseMode
+        });
+      }
+    } else {
+      exerciseIds = Array.from(document.querySelectorAll('.module-exercise-cb'))
+        .filter(checkbox => checkbox.checked).map(checkbox => checkbox.dataset.id);
+      if (!exerciseIds.length) { toast('Bitte mindestens eine Übung auswählen.'); return; }
+    }
     let config;
     if (moduleType === 'timer') {
       const exerciseDuration = Number(document.getElementById('f-ex').value);
@@ -876,7 +1010,7 @@ function bindTimerForm({ id, type = 'timer' } = {}) {
         toast(`Bitte gültige Werte eingeben (Zeit max. ${MAX_DURATION}s, Sätze max. ${MAX_SETS}).`, 5000);
         return;
       }
-      config = { exerciseDuration, pauseDuration, sets };
+      config = { exerciseDuration, pauseDuration, sets, exerciseSettings };
     } else {
       const repetitions = Number(document.getElementById('f-reps').value);
       if (!isIntegerInRange(repetitions, 1, MAX_SETS)) {
@@ -1177,22 +1311,50 @@ function bindWorkoutRun({ workout: w } = {}) {
 function buildReps(mod) {
   const exercises = moduleExercises(mod);
   if (!exercises.length) return [];
-  const exerciseDuration = Number(mod.config.exerciseDuration);
-  const pauseDuration = Number(mod.config.pauseDuration);
   const sets = Number(mod.config.sets);
-  const phases = [{ Time: 3, Exercises: 'Start' }];
-  let phaseCount = 0;
+  const hasExerciseSettings = Array.isArray(mod.config.exerciseSettings) && mod.config.exerciseSettings.length > 0;
+  const work = [];
   for (const exercise of exercises) {
+    const setting = exerciseSettingFor(mod, exercise.id);
+    const duration = setting ? Number(setting.duration) : Number(mod.config.exerciseDuration);
+    const pauseAfter = setting ? Number(setting.pauseAfter) : Number(mod.config.pauseDuration);
+    const pauseMode = setting?.pauseMode || 'timed';
     for (let i = 0; i < sets; i++) {
-      if (phaseCount > 0 && pauseDuration > 0)
-        phases.push({ Time: pauseDuration, Exercises: 'Pause' });
-      phases.push({ Time: exerciseDuration, Exercises: exercise.name });
-      phaseCount++;
+      work.push({ exercise, duration, pauseAfter, pauseMode });
     }
   }
+
+  const phases = [{ Time: 3, Exercises: 'Start', kind: 'start' }];
+  work.forEach((item, index) => {
+    if (index > 0) {
+      const previous = work[index - 1];
+      if (previous.pauseMode === 'until-start') {
+        phases.push({ Time: 0, Exercises: 'Pause', kind: 'pause', pauseMode: 'until-start' });
+      } else if (previous.pauseAfter > 0) {
+        phases.push({ Time: previous.pauseAfter, Exercises: 'Pause', kind: 'pause', pauseMode: 'timed' });
+      }
+    }
+    phases.push({
+      Time: item.duration,
+      Exercises: item.exercise.name,
+      kind: 'exercise',
+      exerciseId: item.exercise.id
+    });
+  });
+  // Individuell konfigurierte Module enthalten auch eine Pause nach der
+  // letzten Übung. Alte Module ohne exerciseSettings bleiben unverändert.
+  if (hasExerciseSettings && work.length) {
+    const last = work[work.length - 1];
+    if (last.pauseMode === 'until-start') {
+      phases.push({ Time: 0, Exercises: 'Pause', kind: 'pause', pauseMode: 'until-start' });
+    } else if (last.pauseAfter > 0) {
+      phases.push({ Time: last.pauseAfter, Exercises: 'Pause', kind: 'pause', pauseMode: 'timed' });
+    }
+  }
+
   const reps = [];
   phases.forEach((phase, index) => {
-    if (index > 0) reps.push({ Time: 1, Exercises: 'Übergang' });
+    if (index > 0) reps.push({ Time: 1, Exercises: 'Übergang', kind: 'transition' });
     reps.push(phase);
   });
   return reps;
@@ -1212,13 +1374,15 @@ function viewTimerRun({ mod } = {}) {
     <div class="timer-controls">
       <button class="btn-ctrl ctrl-start" id="t-start">Start</button>
       <button class="btn-ctrl ctrl-pause" id="t-pause">Pause</button>
+      <button class="btn-ctrl ctrl-reset" id="t-back" title="Eine Phase zurückspringen">&#9198; Phase</button>
       <button class="btn-ctrl ctrl-stop"  id="t-stop">Stopp</button>
       <button class="btn-ctrl ctrl-reset" id="t-reset">Reset</button>
     </div>
+    <p class="phase-hint">Eine Phase in der Tabelle anklicken, um direkt dorthin zu springen.</p>
     <div class="phase-table-wrap">
       <h3>${esc(mod.name)}</h3>
       <table class="ptable">
-        <thead><tr><th>Zeit</th><th>Phase</th><th>Status</th></tr></thead>
+        <thead><tr><th>Zeit</th><th>Phase (anklickbar)</th><th>Status</th></tr></thead>
         <tbody id="phase-body"></tbody>
       </table>
     </div>
@@ -1242,9 +1406,10 @@ function bindTimerRun({ mod, returnTo } = {}) {
 
   function renderPhases() {
     phBody.innerHTML = reps.map((r, i) => {
-      const isPause = r.Exercises.toLowerCase() === 'pause';
+      const isPause = r.kind === 'pause' || r.Exercises.toLowerCase() === 'pause';
       return `<tr class="prow" data-i="${i}" style="background:${isPause?'var(--pause-color)':'var(--work-color)'}">
-        <td>${esc(r.Time)}s</td><td>${esc(r.Exercises)}</td>
+        <td>${esc(phaseTimeLabel(r))}</td>
+        <td><button type="button" class="phase-link" data-phase="${i}" title="Zu dieser Phase springen">${esc(phaseDisplayName(r))}</button></td>
         <td id="ps-${i}">soon</td></tr>`;
     }).join('');
   }
@@ -1292,9 +1457,20 @@ function bindTimerRun({ mod, returnTo } = {}) {
     ctx.beginPath(); ctx.arc(CX,CY,R*.5,0,2*Math.PI);
     ctx.fillStyle = sfCol(); ctx.fill();
   }
+  function drawUnlimited() {
+    ctx.clearRect(0, 0, 200, 200);
+    ctx.beginPath(); ctx.arc(CX, CY, R, 0, 2 * Math.PI);
+    ctx.fillStyle = '#388E3C'; ctx.fill();
+    ctx.beginPath(); ctx.arc(CX, CY, R * 0.5, 0, 2 * Math.PI);
+    ctx.fillStyle = sfCol(); ctx.fill();
+  }
   drawInactive();
 
-  function setDT(s) {
+  function setDT(s, unlimited = false) {
+    if (unlimited) {
+      document.getElementById('dt').textContent = '∞';
+      return;
+    }
     const m = Math.floor(s/60).toString().padStart(2,'0');
     const sec = (s%60).toString().padStart(2,'0');
     document.getElementById('dt').textContent = `${m}:${sec}`;
@@ -1375,9 +1551,13 @@ function bindTimerRun({ mod, returnTo } = {}) {
   function renderCurrentPhase() {
     if (ts.idx >= reps.length) return;
     const ph = reps[ts.idx];
-    setDT(ts.rem);
+    const unlimited = ph.pauseMode === 'until-start';
+    setDT(ts.rem, unlimited);
     updatePhaseUI(ts.idx);
-    drawCircle(ph.Time, ts.rem, ph.Exercises);
+    if (unlimited) drawUnlimited();
+    else drawCircle(ph.Time, ts.rem, ph.Exercises);
+    const startButton = document.getElementById('t-start');
+    if (startButton) startButton.textContent = ts.running && unlimited ? 'Pause beenden' : 'Start';
   }
 
   function finishTimer() {
@@ -1401,9 +1581,14 @@ function bindTimerRun({ mod, returnTo } = {}) {
       return;
     }
     const ph = reps[ts.idx];
-    ts.rem = ph.Time;
     ts.pauseRemainingMs = 0;
-    ts.endsAt = startAt + ph.Time * 1000;
+    if (ph.pauseMode === 'until-start') {
+      ts.rem = 0;
+      ts.endsAt = 0;
+    } else {
+      ts.rem = ph.Time;
+      ts.endsAt = startAt + ph.Time * 1000;
+    }
     renderCurrentPhase();
     playSound(SND.start);
     ensureInterval();
@@ -1411,6 +1596,7 @@ function bindTimerRun({ mod, returnTo } = {}) {
 
   function tick() {
     if (!ts.running || ts.paused || ts.disposed) return;
+    if (reps[ts.idx]?.pauseMode === 'until-start') return;
 
     // Auch nach einer unterbrochenen Hintergrundaktualisierung werden
     // mehrere vergangenen Phasen korrekt nacheinander abgeschlossen.
@@ -1423,6 +1609,9 @@ function bindTimerRun({ mod, returnTo } = {}) {
       }
       playSound(SND.end);
       startPhase(phaseEnd);
+      // Eine unbegrenzte Pause wartet auf Start und darf nicht automatisch
+      // weitergespringt werden.
+      if (reps[ts.idx]?.pauseMode === 'until-start') return;
     }
 
     const ph = reps[ts.idx];
@@ -1448,7 +1637,37 @@ function bindTimerRun({ mod, returnTo } = {}) {
     setDT(0);
     drawInactive();
     renderPhases();
+    const startButton = document.getElementById('t-start');
+    if (startButton) startButton.textContent = 'Start';
   }
+
+  function jumpToPhase(index) {
+    if (!Number.isInteger(index) || index < 0 || index >= reps.length) return;
+    const continueRunning = ts.running && !ts.paused;
+    const resumePaused = ts.running && ts.paused;
+    clearTimerInterval();
+    relWL();
+    ts.idx = index;
+    ts.rem = reps[index].pauseMode === 'until-start' ? 0 : reps[index].Time;
+    ts.endsAt = 0;
+    ts.pauseRemainingMs = 0;
+    if (continueRunning) {
+      ts.running = true;
+      ts.paused = false;
+      startPhase();
+      reqWL();
+    } else {
+      ts.running = resumePaused;
+      ts.paused = resumePaused;
+      renderCurrentPhase();
+    }
+  }
+
+  phBody.addEventListener('click', event => {
+    const button = event.target.closest?.('[data-phase]');
+    if (!button) return;
+    jumpToPhase(Number(button.dataset.phase));
+  });
 
   const visibilityHandler = () => {
     if (document.visibilityState === 'visible' && ts.running && !ts.paused) reqWL();
@@ -1466,23 +1685,45 @@ function bindTimerRun({ mod, returnTo } = {}) {
   document.addEventListener('visibilitychange', visibilityHandler);
 
   document.getElementById('back').addEventListener('click', () => {
-    returnTo ? go(returnTo.view, returnTo.params) : go('home');
+    returnTo ? go(returnTo.view, returnTo.params) : go('home', { tab: 'modules' });
+  });
+  document.getElementById('t-back').addEventListener('click', () => {
+    if (ts.idx <= 0) { toast('Das ist bereits die erste Phase.'); return; }
+    jumpToPhase(ts.idx - 1);
   });
 
   document.getElementById('t-start').addEventListener('click', () => {
+    const current = reps[ts.idx];
+    if (ts.running && current?.pauseMode === 'until-start') {
+      ts.paused = false;
+      clearTimerInterval();
+      ts.idx += 1;
+      if (ts.idx >= reps.length) { finishTimer(); return; }
+      playSound(SND.end);
+      startPhase();
+      reqWL();
+      ensureInterval();
+      return;
+    }
     if (ts.running && !ts.paused) return;
     if (ts.running && ts.paused) {
       ts.paused = false;
-      ts.endsAt = Date.now() + ts.pauseRemainingMs;
-      ts.rem = Math.ceil(ts.pauseRemainingMs / 1000);
+      const phase = reps[ts.idx];
+      if (phase?.pauseMode === 'until-start') {
+        ts.endsAt = 0;
+        ts.rem = 0;
+      } else {
+        ts.endsAt = Date.now() + ts.pauseRemainingMs;
+        ts.rem = Math.ceil(ts.pauseRemainingMs / 1000);
+      }
+      renderCurrentPhase();
       reqWL();
       ensureInterval();
       return;
     }
     ts.running = true;
     ts.paused = false;
-    ts.idx = 0;
-    ts.rem = 0;
+    if (ts.idx >= reps.length) ts.idx = 0;
     startPhase();
     reqWL();
   });
@@ -1490,8 +1731,15 @@ function bindTimerRun({ mod, returnTo } = {}) {
     if (!ts.running || ts.paused) return;
     tick();
     if (!ts.running) return;
-    ts.pauseRemainingMs = Math.max(0, ts.endsAt - Date.now());
-    ts.rem = Math.ceil(ts.pauseRemainingMs / 1000);
+    const phase = reps[ts.idx];
+    if (phase?.pauseMode === 'until-start') {
+      ts.endsAt = 0;
+      ts.pauseRemainingMs = 0;
+      ts.rem = 0;
+    } else {
+      ts.pauseRemainingMs = Math.max(0, ts.endsAt - Date.now());
+      ts.rem = Math.ceil(ts.pauseRemainingMs / 1000);
+    }
     ts.paused = true;
     clearTimerInterval();
     relWL();
