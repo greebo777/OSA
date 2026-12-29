@@ -197,6 +197,12 @@
       cursor: pointer; min-height: 36px; transition: background .2s; }
     .btn-timer:hover { background: var(--accent-dark); }
 
+    /* VERSION */
+    .home-view { min-height: calc(100vh - var(--nav-h) - 32px);
+      display: flex; flex-direction: column; }
+    .app-version { margin-top: auto; padding-top: 24px; padding-bottom: 8px;
+      text-align: center; font-size: .75rem; color: var(--text-muted); }
+
     /* TOAST */
     .toast { position: fixed; bottom: 24px; left: 50%;
       transform: translateX(-50%) translateY(100px);
@@ -256,6 +262,7 @@ const SND = {
   signal: new Audio('signal-sound.mp3'),
   end:    new Audio('end-sound.mp3'),
 };
+const APP_VERSION = '1.1';
 function setVol(v) { Object.values(SND).forEach(s => s.volume = v); }
 
 // ── STORAGE ─────────────────────────────────────────────────────
@@ -558,18 +565,21 @@ function imageHtml(value, alt = '') {
   const src = safeImageSrc(value);
   return src ? `<img class="img-preview" src="${esc(src)}" alt="${esc(alt)}">` : '';
 }
+function versionHtml() {
+  return `<div class="app-version">Version ${esc(APP_VERSION)}</div>`;
+}
 
 // ── VIEW: HOME ──────────────────────────────────────────────────
 function viewHome() {
   const mods = validModules();
-  let h = `<div class="view-header">
+  let h = `<div class="home-view"><div class="view-header">
     <span class="view-title">Module</span>
     <button class="btn-fab" id="add-mod-btn" title="Modul hinzufügen">+</button>
   </div>`;
   if (!mods.length) {
     h += `<div class="empty-state"><div class="empty-icon">&#127939;</div>
       <p>Noch keine Module.<br>Tippe auf + um zu beginnen.</p></div>`;
-    return h;
+    return h + versionHtml() + '</div>';
   }
   const timers = mods.filter(m => m.type === 'timer');
   const exs    = mods.filter(m => m.type === 'exercise');
@@ -607,7 +617,7 @@ function viewHome() {
         </div></div>`;
     });
   }
-  return h;
+  return h + versionHtml() + '</div>';
 }
 function bindHome() {
   document.getElementById('add-mod-btn')?.addEventListener('click', showTypePicker);
